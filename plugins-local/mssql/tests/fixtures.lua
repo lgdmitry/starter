@@ -52,6 +52,9 @@ M.ROOT = t.repo({
   files = {
     ["ics_ua97/a_PRC.sql"] = "select 1",
     ["ics_ua97/bk/b_PRC.sql"] = "select 1",
+    ["ics_ua97/idf/i_PRC.sql"] = "select 1",
+    ["bk/saft/s_PRC.sql"] = "select 1",
+    ["ics_ua97/BillingInBuh/h_PRC.sql"] = "select 1",
     ["ics_ua97/g_PRC.sql"] = M.GUARD:format("0x3000000"),
     ["ics_ua97/c_TAB.sql"] = M.CONDITIONAL,
     -- живёт и в datagroup/ics_ua97, и в Crocus (0x8000000)
@@ -59,6 +62,7 @@ M.ROOT = t.repo({
     ["Crocus/d_PRC.sql"] = "select 1",
     ["Crocus/copied_PRC.sql"] = M.GUARD:format("0x3000000"),
     ["ServiceControle/e_PRC.sql"] = "select 1",
+    ["DataGroupWebService/Crocus/w_PRC.sql"] = M.GUARD:format("0x8000000"),
     ["icsMaster/f_PRC.sql"] = "select 1",
     -- цель первой строкой важнее правил и не уезжает на второй сервер
     ["icsMaster/pinned.sql"] = "-- sqlquery: dgsql_dev/icsMaster\nselect 1",

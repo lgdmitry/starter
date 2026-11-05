@@ -182,7 +182,10 @@ another connection by hand (`!`) ignores the line's database.
 
 Target server and databases are resolved by `mssql.target` from the repo's
 `.claude/repo-conventions.json` (the same rules the `deploy-commit` skill
-uses): server by the top folder's environment, address from
+uses): server by the top folder's environment, else by the environment of the
+matching path rule (`ServiceControle/**` and `DataGroupWebService/Crocus/**` go
+to crocus, their top folders are not in `topFolderMasks`; `ics_ua97/idf/**` and
+`ics_ua97/BillingInBuh/**` are datagroup, not ics_ua97), address from
 `.mcp.environments.json`; databases from the file's own `usBases ... OptionsDB`
 guard if present (the mask is resolved against the `icsMaster.dbo.usBases`
 of the *target* server — each server has its own registry, and `Crocus` is
