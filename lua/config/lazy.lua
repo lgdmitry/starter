@@ -31,8 +31,10 @@ require("lazy").setup({
     -- version = "*", -- try installing the latest stable version for plugins that support semver
   },
   install = { colorscheme = { "tokyonight", "habamax" } },
-  -- ни один плагин не требует luarocks, а checkhealth иначе ругается на hererocks
-  rocks = { enabled = false },
+  -- rest.nvim ставит зависимости (nvim-nio, mimetypes, xml2lua) через rockspec.
+  -- Нужен системный luarocks для Lua 5.1: hererocks на Windows не доходит до
+  -- конца — Lua собирает, а установщик LuaRocks (install.bat) запустить не может.
+  rocks = { enabled = true, hererocks = false },
   -- copilot.lua тащит бинарники Copilot LSP под все платформы: ~530 МБ рабочего
   -- дерева и ~200 МБ истории. В дефолтные 120 секунд клон не укладывается, git
   -- убивается на середине и оставляет битый каталог с одним .git/objects.
