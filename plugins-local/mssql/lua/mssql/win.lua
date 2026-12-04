@@ -114,6 +114,13 @@ local function keys(buf)
   vim.keymap.set("n", "q", function()
     M.close_to((vim.b[buf].sqlwin or {}).from)
   end, { buffer = buf, desc = "Закрыть окно" })
+  -- <leader>dO здесь — сохранить показанное в файл; глобально это выгрузка в пикере
+  vim.keymap.set(
+    "n",
+    "<leader>dO",
+    "<cmd>SqlSave<cr>",
+    { buffer = buf, desc = "Сохранить ответ в файл" }
+  )
 end
 
 ---Уйти из окна ответа туда, откуда в него пришли, — перед тем как открыть файл «в текущем

@@ -32,8 +32,8 @@
 --   (не <leader>dp: у LazyVim это группа profiler — <leader>dpp, <leader>dph, <leader>dps)
 --   <leader>dx   — выполнить выделенное (в визуальном режиме)
 --   <leader>do   — выполнить файл (в визуальном — выделенное) и записать ответ в файл
---                  (:SqlExport [путь], по умолчанию рядом <имя>.txt) и открыть его
---                  в текущем окне
+--                  (:SqlExport [путь]; без пути он спрашивается, предложен <имя>.txt
+--                  рядом) и открыть его в текущем окне
 --   <leader>dO   — то же, но подключение и база спрашиваются
 --   <leader>dc   — прервать выполняющийся sqlcmd (:SqlCancel, см. mssql.conn)
 --   <leader>ds   — в обычном .sql: записать ему цель первой строкой `-- sqlquery: conn/db`,
@@ -866,8 +866,41 @@ local function show_export(path)
   vim.cmd.edit(vim.fn.fnameescape(path))
 end
 
+---Строки файла как их видит nvim: открытый — из буфера (с несохранёнными правками),
+---иначе загружаем буфером, а не readfile — так текст приходит уже перекодированным
+---по fileencodings, а не сырыми байтами cp1251.
+local function file_lines(path)
+  local buf = vim.fn.bufadd(path)
+  vim.fn.bufload(buf)
+  return vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+end
+
+---Путь выгрузки для файла: предлагается M.export_path, можно поправить. Относительный
+---ввод отсчитывается от папки файла, а не от cwd: выгрузка «рядом» — основной сценарий,
+---и относительный путь от cwd в пачке дал бы файлы в разных местах. Пустой ввод и Esc —
+---файл пропускается, без выгрузки.
+---@param src string
+---@param cb fun(path: string|nil)
+local function ask_path(default, base, cb)
+  vim.ui.input({
+    prompt = "Путь файла: ",
+    default = default,
+    completion = "file",
+  }, function(input)
+    input = input and vim.trim(input) or ""
+    if input == "" then
+      return cb(nil)
+    end
+    local absolute = input:match("^%a:[/\\]") or input:match("^[/\\]")
+    cb(vim.fs.normalize(absolute and input or vim.fs.joinpath(base, input)))
+  end)
+end
+
 ---:SqlExport [путь] — выполнить буфер (или диапазон) и записать ответ в файл, а не в
----окно, и открыть его рядом. Подключение — как у :SqlRun.
+---окно, и открыть его рядом. Подключение — как у :SqlRun. Без пути он спрашивается, как
+---«Save As»: предложен <имя>.txt рядом, Esc — отмена. Подтверждения перезаписи нет
+---сознательно: повторная выгрузка в тот же файл — обычный сценарий, а не случайность.
+---Явный путь не спрашивается — команда остаётся пригодной для скриптов.
 function M.export(opts)
   if not sql.ensure("SqlExport") then
     return
@@ -878,25 +911,48 @@ function M.export(opts)
     return notify("нечего выполнять", vim.log.levels.WARN)
   end
   lines = export_lines(lines)
-  local arg = vim.trim(opts.args or "")
-  local path =
-    vim.fs.normalize(arg ~= "" and vim.fn.fnamemodify(arg, ":p") or M.export_path(vim.api.nvim_buf_get_name(0)))
-  pick(opts.bang, function(conn, database, file)
-    export_to(lines, path, conn, database, file, function(ok)
-      if ok then
-        show_export(path)
-      end
+  local function run(path)
+    pick(opts.bang, function(conn, database, file)
+      export_to(lines, path, conn, database, file, function(ok)
+        if ok then
+          show_export(path)
+        end
+      end)
     end)
+  end
+  local arg = vim.trim(opts.args or "")
+  if arg ~= "" then
+    return run(vim.fs.normalize(vim.fn.fnamemodify(arg, ":p")))
+  end
+  local default = M.export_path(vim.api.nvim_buf_get_name(0))
+  ask_path(default, vim.fs.dirname(default), function(path)
+    if path then
+      run(path)
+    end
   end)
 end
 
----Строки файла как их видит nvim: открытый — из буфера (с несохранёнными правками),
----иначе загружаем буфером, а не readfile — так текст приходит уже перекодированным
----по fileencodings, а не сырыми байтами cp1251.
-local function file_lines(path)
-  local buf = vim.fn.bufadd(path)
-  vim.fn.bufload(buf)
-  return vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+---Сохранить ответ из текущего окна ответа в файл (<leader>dO там). Буфер nofile, так что
+---:w в нём не работает. Путь предлагается как у выгрузки: <имя>.txt рядом с файлом-источником
+---(у ответа без файла — export.txt в cwd), относительный ввод — от той же папки.
+function M.save_answer()
+  local buf = vim.api.nvim_get_current_buf()
+  local src = (vim.b[buf].sqlctx or {}).file or ""
+  local base = src ~= "" and vim.fs.dirname(vim.fs.normalize(src)) or vim.fs.normalize(vim.uv.cwd())
+  ask_path(M.export_path(src), base, function(path)
+    if not path then
+      return
+    end
+    if
+      vim.uv.fs_stat(path) and vim.fn.confirm("Перезаписать " .. path .. "?", "&Да\n&Нет", 2) ~= 1
+    then
+      return
+    end
+    local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+    vim.fn.mkdir(vim.fs.dirname(path), "p")
+    vim.fn.writefile(M.export_text(table.concat(lines, "\n")), path)
+    notify(("ответ → %s"):format(path))
+  end)
 end
 
 ---Выгрузить пачку файлов из пикера (<leader>do): каждый — в свой .txt рядом, как
@@ -945,32 +1001,36 @@ function M.export_files(files, opts)
       failed[#failed + 1] = vim.fn.fnamemodify(src, ":t")
       return step(i + 1, chosen)
     end
-    lines = export_lines(lines)
-    local function run(conn, database)
-      local path = M.export_path(src)
-      export_to(lines, path, conn, database, src, function(ok)
-        if not ok then
-          failed[#failed + 1] = vim.fn.fnamemodify(src, ":t")
-        end
-        step(i + 1, chosen)
-      end)
-    end
-    if chosen then
-      return run(chosen.conn, chosen.db)
-    end
-    target.pick({
-      file = src,
-      bang = opts.pick,
-      prompt = "Выгрузка с:",
-      title = "SqlExport",
-      url_fallback = true,
-    }, function(conn, dbs)
-      if not opts.pick then
-        return run(conn, dbs[1])
+    ask_path(M.export_path(src), vim.fs.dirname(src), function(path)
+      if not path then
+        return step(i + 1, chosen)
       end
-      choose_db(conn, dbs, function(db)
-        chosen = { conn = conn, db = db }
-        run(conn, db)
+      lines = export_lines(lines)
+      local function run(conn, database)
+        export_to(lines, path, conn, database, src, function(ok)
+          if not ok then
+            failed[#failed + 1] = vim.fn.fnamemodify(src, ":t")
+          end
+          step(i + 1, chosen)
+        end)
+      end
+      if chosen then
+        return run(chosen.conn, chosen.db)
+      end
+      target.pick({
+        file = src,
+        bang = opts.pick,
+        prompt = "Выгрузка с:",
+        title = "SqlExport",
+        url_fallback = true,
+      }, function(conn, dbs)
+        if not opts.pick then
+          return run(conn, dbs[1])
+        end
+        choose_db(conn, dbs, function(db)
+          chosen = { conn = conn, db = db }
+          run(conn, db)
+        end)
       end)
     end)
   end
@@ -1007,12 +1067,17 @@ function M.setup()
   )
   map("x", "<leader>dx", ":<C-u>'<,'>SqlRun<cr>", "Выполнить выделенный запрос")
   map("x", "<F5>", ":<C-u>'<,'>SqlRun<cr>", "Выполнить выделенный запрос")
-  map("n", "<leader>do", "<cmd>SqlExport<cr>", "Выполнить файл, ответ — в .txt рядом")
+  map(
+    "n",
+    "<leader>do",
+    "<cmd>SqlExport<cr>",
+    "Выполнить файл, ответ — в файл (спросит путь)"
+  )
   map(
     "x",
     "<leader>do",
     ":<C-u>'<,'>SqlExport<cr>",
-    "Выполнить выделенное, ответ — в .txt рядом"
+    "Выполнить выделенное, ответ — в файл (спросит путь)"
   )
   -- как <leader>dD/<leader>dQ: заглавная — выбрать подключение и базу руками
   map(
@@ -1047,6 +1112,9 @@ function M.setup()
     bang = true,
     range = true,
     desc = "Выполнить буфер или выделение через sqlcmd (! — выбрать подключение и базу)",
+  })
+  vim.api.nvim_create_user_command("SqlSave", M.save_answer, {
+    desc = "Сохранить ответ из окна ответа в файл (путь спрашивается)",
   })
   vim.api.nvim_create_user_command("SqlExport", M.export, {
     bang = true,

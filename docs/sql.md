@@ -249,15 +249,26 @@ bytes instead, which is what `mssql.conn.output_to_utf8` does.
 The answer window (`:SqlRun`, `<leader>dx`) truncates columns at 255 chars
 (`mssql.query.column_width`, `sqlcmd -y/-Y`).
 
+In the answer window (`:SqlRun`, `<leader>dx`) `<leader>dO` is `:SqlSave`: it
+writes the shown text to a file. The window is `nofile`, so `:w` does not work.
+The path is asked like the export's (default `<name>.txt` next to the source
+file, relative answers from its folder).
+
 `:SqlExport` (`<leader>do`; `<leader>dO` / `!` picks the connection and
-database) writes the result as a plain table to
-`<name>.txt` next to the file (or to an explicit path), columns truncated at
-8000 chars. The written file is opened in the current window, no split — the
+database) writes the result as a plain table to a file, columns truncated at
+8000 chars. Without an explicit path it asks for one like "Save As" does: the
+prompt suggests `<name>.txt` next to the file, a relative answer is taken from
+the file's folder, Esc or an empty answer cancels. There is no overwrite
+confirmation on purpose: re-exporting into the same file is the usual case. An
+explicit path (`:SqlExport out.txt`) is used as is, without the prompt. The written file is opened in the current window, no split — the
 export is wide and read on its own; `<C-o>` goes back (or it is reloaded and
 focused where it is already shown). In a snacks picker / explorer `<leader>do`
 (`<leader>dO` — one connection for the whole batch) exports Tab-selected `.sql`
-files one by one via `mssql.query.export_files`, each next to its source and by
-its own rules, without opening anything. A file's BOM stays in the first buffer
+files one by one via `mssql.query.export_files`, without opening anything. For
+each file a prompt suggests the output path (default `<name>.txt` next to the
+source, as above); a relative answer is taken from the source's folder, and an
+empty answer or Esc skips that file. The connection is picked by the file's own
+rules, or once for the batch with `<leader>dO`. A file's BOM stays in the first buffer
 line as text (`fileencodings` has no `ucs-bom`, some files even carry two), and
 once `SET NOCOUNT ON;` is prepended the server sees it as `Incorrect syntax
 near '?'` — so leading BOMs are stripped. The same goes for choosing a connection

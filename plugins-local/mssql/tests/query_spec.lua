@@ -481,6 +481,42 @@ describe(":SqlExport", function()
     end
   )
   it(
+    "без пути спрашивает его: <имя>.txt рядом, относительный — от папки файла, Esc — отмена",
+    function()
+      local q = setup()
+      local sql = require("mssql.conn")
+      sql.ensure = function()
+        return true
+      end
+      local runs = 0
+      sql.run = function(_, cb)
+        runs = runs + 1
+        cb(0, "n\n1\n")
+      end
+      vim.cmd.edit(vim.fn.fnameescape(FILE))
+      local answers = { "out/renamed.txt", nil }
+      local asked = {}
+      local input = vim.ui.input
+      vim.ui.input = function(o, cb)
+        asked[#asked + 1] = o.default
+        cb(table.remove(answers, 1))
+      end
+      q.export({ range = 0, args = "", bang = false })
+      local out = F.ROOT .. "/ics_ua97/out/renamed.txt"
+      eq(q.export_path(FILE), asked[1])
+      eq({ "n", "1" }, read(out))
+      eq(out, vim.fs.normalize(vim.api.nvim_buf_get_name(0)), "открыт ответ")
+      vim.cmd.edit(vim.fn.fnameescape(FILE))
+      q.export({ range = 0, args = "", bang = false })
+      vim.ui.input = input
+      eq(2, #asked)
+      eq(1, runs, "Esc — без выполнения")
+      vim.cmd("silent! bwipeout! " .. vim.fn.fnameescape(out))
+      os.remove(out)
+      vim.fn.delete(F.ROOT .. "/ics_ua97/out", "d")
+    end
+  )
+  it(
     "пачка из пикера: каждый .sql — рядом, по правилам файла, без открытия",
     function()
       local q = setup()
@@ -495,13 +531,52 @@ describe(":SqlExport", function()
       end
       local crocus = F.ROOT .. "/Crocus/d_PRC.sql"
       local wins = #vim.api.nvim_tabpage_list_wins(0)
+      -- Enter без правок: путь по умолчанию (не зависит от stdin headless-nvim)
+      local input = vim.ui.input
+      vim.ui.input = function(o, cb)
+        cb(o.default)
+      end
       q.export_files({ FILE, crocus, F.ROOT .. "/ics_ua97" })
+      vim.ui.input = input
       eq({ "dgsql_dev/ics_ua97", "crocus_dev/Crocus" }, runs)
       eq({ "n", "1" }, read(F.ROOT .. "/ics_ua97/a_PRC.txt"))
       eq({ "n", "1" }, read(F.ROOT .. "/Crocus/d_PRC.txt"))
       eq(wins, #vim.api.nvim_tabpage_list_wins(0), "ничего не открыто")
       os.remove(F.ROOT .. "/ics_ua97/a_PRC.txt")
       os.remove(F.ROOT .. "/Crocus/d_PRC.txt")
+    end
+  )
+  it(
+    "пачка: путь спрашивается, относительный — от папки файла, пустой ввод — пропуск",
+    function()
+      local q = setup()
+      local sql = require("mssql.conn")
+      sql.ensure = function()
+        return true
+      end
+      local runs = {}
+      sql.run = function(o, cb)
+        runs[#runs + 1] = o.conn.name .. "/" .. o.db
+        cb(0, "n\n1\n")
+      end
+      -- ответы по порядку: первый файл — относительное имя, второй — пусто (пропуск)
+      local answers = { "out/renamed.txt", "" }
+      local asked = {}
+      local input = vim.ui.input
+      vim.ui.input = function(o, cb)
+        asked[#asked + 1] = o.default
+        cb(table.remove(answers, 1))
+      end
+      local crocus = F.ROOT .. "/Crocus/d_PRC.sql"
+      q.export_files({ FILE, crocus })
+      vim.ui.input = input
+      eq({ "dgsql_dev/ics_ua97" }, runs)
+      -- по умолчанию предлагается путь из export_path, относительный ввод — от папки файла
+      eq(q.export_path(FILE), asked[1])
+      eq({ "n", "1" }, read(F.ROOT .. "/ics_ua97/out/renamed.txt"))
+      eq(2, #asked, "путь спрошен у каждого файла")
+      os.remove(F.ROOT .. "/ics_ua97/out/renamed.txt")
+      vim.fn.delete(F.ROOT .. "/ics_ua97/out", "d")
     end
   )
 end)
@@ -624,4 +699,29 @@ describe(":SqlConn в обычном файле", function()
     eq(nil, vim.b.sqlquery, "буфером запроса не стал")
     vim.cmd("silent edit!")
   end)
+end)
+
+describe(":SqlSave", function()
+  it(
+    "сохраняет буфер ответа в файл рядом с источником, относительный ввод — от его папки",
+    function()
+      local q = setup()
+      local buf = vim.api.nvim_create_buf(false, true)
+      vim.api.nvim_set_current_buf(buf)
+      vim.bo[buf].buftype = "nofile"
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "a", "2", "", "" })
+      vim.b[buf].sqlctx = { file = FILE, conn = "dgsql_dev", db = "ics_ua97" }
+      local input = vim.ui.input
+      local asked
+      vim.ui.input = function(o, cb)
+        asked = o.default
+        cb("answer.txt")
+      end
+      q.save_answer()
+      vim.ui.input = input
+      eq(q.export_path(FILE), asked)
+      eq({ "a", "2" }, read(vim.fs.dirname(FILE) .. "/answer.txt"))
+      os.remove(vim.fs.dirname(FILE) .. "/answer.txt")
+    end
+  )
 end)
