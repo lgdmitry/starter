@@ -29,12 +29,34 @@ vim.keymap.set("n", "<leader>ba", function()
   vim.cmd("silent! tabonly | silent! only")
 end, { desc = "Delete All Buffers and Windows" })
 
--- Командная строка не выполняется, а только заполняется: имя дописываешь сам.
--- Путь берём относительный к cwd — короче, и <Tab> по нему дополняет как обычно.
+-- Диалог с полным путём текущего файла: правишь имя или папку прямо в нём, как в
+-- «Save As» других редакторов (completion = "file" даёт <Tab> по путям в Snacks.input).
+-- Папку создаём сами: :saveas в несуществующую падает с E212. Существующий файл
+-- :saveas без ! не перезапишет (E13), поэтому сначала спрашиваем.
 vim.keymap.set("n", "<leader>fS", function()
-  local dir = vim.fn.expand("%:.:h")
-  local prefix = (dir == "" or dir == ".") and "" or vim.fn.fnameescape(dir) .. "/"
-  vim.api.nvim_feedkeys(":saveas " .. prefix, "n", false)
+  local cur = vim.fn.expand("%:p")
+  local default = cur ~= "" and cur or vim.fn.getcwd() .. "/"
+  vim.ui.input({ prompt = "Save As: ", default = default, completion = "file" }, function(path)
+    if not path or vim.trim(path) == "" then
+      return
+    end
+    path = vim.fn.fnamemodify(vim.fn.expand(vim.trim(path)), ":p")
+    if vim.fn.isdirectory(path) == 1 then
+      return vim.notify("Path is a directory: " .. path, vim.log.levels.WARN)
+    end
+    local bang = ""
+    if vim.uv.fs_stat(path) then
+      if vim.fn.confirm("Overwrite " .. path .. "?", "&Yes\n&No", 2) ~= 1 then
+        return
+      end
+      bang = "!"
+    end
+    vim.fn.mkdir(vim.fn.fnamemodify(path, ":h"), "p")
+    local ok, err = pcall(vim.cmd, "saveas" .. bang .. " " .. vim.fn.fnameescape(path))
+    if not ok then
+      vim.notify(err, vim.log.levels.ERROR)
+    end
+  end)
 end, { desc = "Save As" })
 
 -- vim.ui.open ошибку не показывает, а возвращает вторым значением — без проверки
