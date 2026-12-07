@@ -226,6 +226,7 @@ local PATH_RULES = {
   -- лежат в ics_ua97, но это объекты datagroup; без правила файл без сторожа ушёл бы в ics_ua97
   { prefix = "ics_ua97/idf/", databases = { "datagroup" } },
   { prefix = "ics_ua97/billinginbuh/", databases = { "datagroup" } },
+  { prefix = "ics_ua97/sap/", databases = { "datagroup" } },
   { prefix = "ics_ua97/", databases = { "ics_ua97" } },
   { prefix = "icsmaster/", databases = { "icsMaster" } },
   -- модуль Crocus (cc*): база ServiceControle есть только на crocus-сервере

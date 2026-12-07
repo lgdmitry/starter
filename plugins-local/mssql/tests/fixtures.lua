@@ -55,6 +55,7 @@ M.ROOT = t.repo({
     ["ics_ua97/idf/i_PRC.sql"] = "select 1",
     ["bk/saft/s_PRC.sql"] = "select 1",
     ["ics_ua97/BillingInBuh/h_PRC.sql"] = "select 1",
+    ["ics_ua97/SAP/sap_PRC.sql"] = "select 1",
     ["ics_ua97/g_PRC.sql"] = M.GUARD:format("0x3000000"),
     ["ics_ua97/c_TAB.sql"] = M.CONDITIONAL,
     -- живёт и в datagroup/ics_ua97, и в Crocus (0x8000000)
