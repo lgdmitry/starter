@@ -1504,3 +1504,39 @@ describe("ошибка записи выгрузки", function()
     t.truthy(errors(log)[1].msg:find("d.txt не записан", 1, true), errors(log)[1].msg)
   end)
 end)
+
+describe("путь выгрузки", function()
+  it("у буфера .txt предлагается не он сам", function()
+    local q = setup()
+    eq("C:/r/notes.export.txt", q.export_path("C:/r/notes.txt"))
+    eq("C:/r/notes.export.txt", q.export_path("C:/r/notes.TXT"))
+  end)
+  it("~/ и ~\\ — полный путь, ~x — обычное имя", function()
+    local q = setup()
+    -- домашняя папка — временная: настоящую спека не трогает
+    local home = vim.fs.normalize(vim.fn.tempname())
+    vim.fn.mkdir(home, "p")
+    local old = { vim.env.HOME, vim.env.USERPROFILE }
+    vim.env.HOME, vim.env.USERPROFILE = home, home
+    local input = vim.ui.input
+    local ok, err = pcall(function()
+      eq(home .. "/probe", vim.fs.normalize("~/probe"), "подмена домашней папки")
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, { "a" })
+      vim.b.sqlctx = { file = FILE }
+      for _, name in ipairs({ "~/a.txt", "~\\b.txt", "~c.txt" }) do
+        vim.ui.input = function(_, cb)
+          cb(name)
+        end
+        q.save_answer()
+      end
+      eq(1, vim.fn.filereadable(home .. "/a.txt"))
+      eq(1, vim.fn.filereadable(home .. "/b.txt"))
+      eq(1, vim.fn.filereadable(vim.fs.dirname(FILE) .. "/~c.txt"))
+    end)
+    vim.ui.input = input
+    vim.env.HOME, vim.env.USERPROFILE = old[1], old[2]
+    os.remove(vim.fs.dirname(FILE) .. "/~c.txt")
+    vim.cmd("silent edit!")
+    assert(ok, type(err) == "table" and err.msg or err)
+  end)
+end)

@@ -860,7 +860,13 @@ end
 ---в текущий каталог.
 function M.export_path(bufname)
   if bufname ~= "" and not bufname:match("^%a[%w+.-]+://") then
-    return vim.fn.fnamemodify(bufname, ":r") .. ".txt"
+    local stem = vim.fn.fnamemodify(bufname, ":r")
+    local path = stem .. ".txt"
+    -- у буфера .txt предложенным вышел бы он сам
+    if path:lower() == bufname:lower() then
+      return stem .. ".export.txt"
+    end
+    return path
   end
   return vim.fs.normalize(vim.uv.cwd()) .. "/export.txt"
 end
@@ -1013,7 +1019,8 @@ local function ask_path(default, base, cb)
     if input == "" then
       return cb(nil)
     end
-    local absolute = input:match("^%a:[/\\]") or input:match("^[/\\]")
+    -- «~/…» тоже полный путь, его раскрывает normalize
+    local absolute = input:match("^%a:[/\\]") or input:match("^[/\\]") or input:match("^~[/\\]")
     cb(vim.fs.normalize(absolute and input or vim.fs.joinpath(base, input)))
   end)
 end

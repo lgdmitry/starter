@@ -358,8 +358,9 @@ file, relative answers from its folder).
 `:SqlExport` (`<leader>do`; `<leader>dO` / `!` picks the connection and
 database) writes the result as a plain table to a file, columns truncated at
 8000 chars. Without an explicit path it asks for one like "Save As" does: the
-prompt suggests `<name>.txt` next to the file, a relative answer is taken from
-the file's folder, Esc or an empty answer cancels. There is no overwrite
+prompt suggests `<name>.txt` next to the file (`<name>.export.txt` when that is
+the source itself), a relative answer is taken from the file's folder (`~/…` is
+the home directory), Esc or an empty answer cancels. There is no overwrite
 confirmation on purpose: re-exporting into the same file is the usual case. An
 explicit path (`:SqlExport out.txt`) is used as is, without the prompt. If the
 file can't be written, the answer is shown in the result window, and a batch
