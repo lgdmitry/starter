@@ -29,21 +29,57 @@ local M = {}
 
 local db_cache = {}
 
+---Сколько миллисекунд помнить, что сервер не ответил: одна команда спрашивает его на
+---каждом правиле, и без этого ждала бы тайм-аут каждый раз. В кэш ответов ошибка не
+---попадает — вернувшийся сервер не требует :SqlCacheClear.
+M.failure_ttl = 5000
+local failures = {}
+
+---Ответ из кэша или от load(); load возвращает value, err.
+local function cached(cache, key, load)
+  if cache[key] then
+    return cache[key]
+  end
+  local failed = failures[key]
+  if failed and vim.uv.hrtime() < failed.expires then
+    return nil, failed.err
+  end
+  local value, err = load()
+  if err then
+    failures[key] = { err = err, expires = vim.uv.hrtime() + M.failure_ttl * 1e6 }
+    return nil, err
+  end
+  cache[key] = value
+  return value
+end
+
+local function unanswered(conn, err)
+  return ("%s не ответил: %s"):format(conn.name, err)
+end
+
 ---Список баз на сервере — чтобы не гадать, база ли первая папка пути.
+---@return table<string, string>? names nil — сервер не ответил
+---@return string? err
 local function server_databases(conn)
-  if not db_cache[conn.url] then
+  return cached(db_cache, conn.url, function()
+    local lines, err = sql.query(conn, "master", "SELECT name FROM sys.databases")
     local names = {}
-    for _, line in ipairs(sql.query(conn, "master", "SELECT name FROM sys.databases")) do
+    for _, line in ipairs(lines) do
       names[line:lower()] = line
     end
-    db_cache[conn.url] = names
-  end
-  return db_cache[conn.url]
+    return names, err
+  end)
 end
 
 ---Базы сервера подключения по алфавиту — для выбора базы руками (:SqlConn).
+---@return string[]? names
+---@return string? err готовое сообщение, почему списка нет
 function M.databases(conn)
-  local out = vim.tbl_values(server_databases(conn))
+  local names, err = server_databases(conn)
+  if not names then
+    return nil, unanswered(conn, err)
+  end
+  local out = vim.tbl_values(names)
   table.sort(out, function(a, b)
     return a:lower() < b:lower()
   end)
@@ -241,13 +277,14 @@ end
 local mask_cache = {}
 
 ---Базы по маске из реестра usBases (icsMaster) сервера registry.
+---@return string[]? names nil — сервер не ответил
+---@return string? err
 local function mask_databases(mask, registry)
-  local key = registry.url .. " " .. mask
-  if not mask_cache[key] then
-    mask_cache[key] =
+  return cached(mask_cache, registry.url .. " " .. mask, function()
+    local names, err =
       sql.query(registry, "icsMaster", "select dbName from dbo.usBases where OptionsDB & " .. mask .. " <> 0")
-  end
-  return mask_cache[key]
+    return names, err
+  end)
 end
 
 -- Куда выкладывать по пути внутри репозитория — первое подходящее правило.
@@ -298,13 +335,18 @@ end
 ---false — правило подошло, но нужной базы на сервере нет. Дальше гадать нельзя:
 ---запасное правило увело бы файл в базу из URL, то есть выложило бы не туда
 ---@return string? how
+---@return boolean? failed false из-за того, что сервер не ответил
 local function database_by_rules(file, conn)
   local rule = path_rule(file)
   if not rule then
     return nil
   end
+  local names, err = server_databases(conn)
+  if not names then
+    return false, unanswered(conn, err), true
+  end
   for _, name in ipairs(rule.databases) do
-    local exact = server_databases(conn)[name:lower()]
+    local exact = names[name:lower()]
     if exact then
       return exact, "по пути " .. rule.prefix .. "**"
     end
@@ -373,6 +415,7 @@ end
 ---Базы Alter-файла на этом сервере: для каждого имени — тот вариант, что на нём есть.
 ---@return string[]|false|nil databases nil — файл не из Alter/**; false — базы нет
 ---@return string? how
+---@return boolean? failed false из-за того, что сервер не ответил
 local function database_by_alter(file, conn)
   local rule, why = alter_rule(file)
   if rule == nil then
@@ -381,11 +424,15 @@ local function database_by_alter(file, conn)
   if not rule then
     return false, why
   end
+  local names, err = server_databases(conn)
+  if not names then
+    return false, unanswered(conn, err), true
+  end
   local dbs, seen = {}, {}
   for _, group in ipairs(rule.groups) do
     local exact
     for _, name in ipairs(group.databases) do
-      exact = exact or server_databases(conn)[name:lower()]
+      exact = exact or names[name:lower()]
     end
     if not exact then
       return false,
@@ -408,7 +455,11 @@ local function database_by_path(file, conn)
   local first = repo_folder(file)
   local url_db = sql.url_db(conn)
   if first then
-    local exact = server_databases(conn)[first:lower()]
+    local names, err = server_databases(conn)
+    if not names then
+      return nil, unanswered(conn, err), true
+    end
+    local exact = names[first:lower()]
     if exact and exact:lower() ~= url_db:lower() then
       return exact, "база из пути"
     end
@@ -424,6 +475,7 @@ end
 ---пути, потом — чей сервер единственный, где есть база с таким именем, потом — чьё имя
 ---содержит имя репозитория.
 ---@return table? conn nil — выбор неоднозначен, спрашиваем
+---@return string? why кто из серверов не ответил: тогда не угадываем
 local function connection_by_name(file, list)
   local dev = vim.tbl_filter(function(c)
     return c.name:lower():match("dev$") ~= nil
@@ -437,14 +489,20 @@ local function connection_by_name(file, list)
   end
   local first, repo = repo_folder(file)
   if first then
-    local hosting = {}
+    local hosting, silent = {}, nil
     for _, c in ipairs(dev) do
       if sql.url_db(c):lower() == first:lower() then
         return c
       end
-      if server_databases(c)[first:lower()] then
+      local names, err = server_databases(c)
+      if not names then
+        silent = silent or unanswered(c, err)
+      elseif names[first:lower()] then
         hosting[#hosting + 1] = c
       end
+    end
+    if silent then
+      return nil, silent
     end
     if #hosting == 1 then
       return hosting[1]
@@ -462,6 +520,7 @@ end
 
 ---Сервер для файла: environment верхней папки, иначе defaultServerEnvironment.
 ---@return table? conn nil — правил нет и запасные не сработали, спрашиваем
+---@return string? why сервер не ответил, и потому не сработали
 function M.resolve_connection(file, list)
   local pin = M.pinned(file)
   if pin then
@@ -495,22 +554,27 @@ end
 ---Базы для файла: первая строка Alter-файла, иначе сторож самого файла (он же даёт
 ---мультидеплой), иначе правило по пути, иначе запасное правило по папке/URL.
 ---@return string[] databases, string? how откуда они взялись или почему их нет — для сообщения
+---@return boolean? failed баз нет, потому что сервер не ответил (how — кто и почему)
 function M.resolve_databases(file, conn, list)
   -- строка цели говорит и о базе, но только для своего подключения: выбрали руками
   -- другое (!) — база по правилам, как будто строки нет
   local pin = M.pinned(file)
   if pin and pin.conn:lower() == conn.name:lower() then
     local how = ("по первой строке «-- sqlquery: %s/%s»"):format(pin.conn, pin.db)
-    local exact = server_databases(conn)[pin.db:lower()]
+    local names, err = server_databases(conn)
+    if not names then
+      return {}, unanswered(conn, err), true
+    end
+    local exact = names[pin.db:lower()]
     if not exact then
       return {}, ("%s: базы %s на %s нет"):format(how, pin.db, conn.name)
     end
     return { exact }, how
   end
   -- Alter/** решает только первая строка: без неё — отказ, а не база из URL
-  local alter, alter_how = database_by_alter(file, conn)
+  local alter, alter_how, alter_failed = database_by_alter(file, conn)
   if alter ~= nil then
-    return alter or {}, alter_how
+    return alter or {}, alter_how, alter_failed
   end
   local mask, unparsed = guard_mask(file)
   -- базу всё равно выбираем по пути, но молчать нельзя: объект мог жить не только там
@@ -521,8 +585,12 @@ function M.resolve_databases(file, conn, list)
     -- crocus). С реестром default файл из ics_ua97/bk с маской 0xB000000 на crocus
     -- не находил Crocus и упирался в правило по пути. Реестр default — только если на
     -- сервере файла icsMaster нет.
+    local here, err = server_databases(conn)
+    if not here then
+      return {}, unanswered(conn, err), true
+    end
     local registry = conn
-    if not server_databases(conn).icsmaster then
+    if not here.icsmaster then
       local _, root = repo_path(file)
       local conv = conventions(root)
       registry = conv and connection_for_server(list, env_server(root, conv, conv.defaultServerEnvironment)) or conn
@@ -530,9 +598,13 @@ function M.resolve_databases(file, conn, list)
     -- на сервере могут быть не все базы реестра: оставляем только те, что на нём есть.
     -- Так отсекается чужой сторож, скопированный в Crocus/** из ics_ua97
     -- (0x3000000 -> datagroup + ics_ua97, которых на Crocus нет).
+    local listed, registry_err = mask_databases(mask, registry)
+    if not listed then
+      return {}, unanswered(registry, registry_err), true
+    end
     local dbs = {}
-    for _, db in ipairs(mask_databases(mask, registry)) do
-      local exact = server_databases(conn)[db:lower()]
+    for _, db in ipairs(listed) do
+      local exact = here[db:lower()]
       if exact then
         dbs[#dbs + 1] = exact
       end
@@ -543,13 +615,14 @@ function M.resolve_databases(file, conn, list)
     -- маска ничего не дала на этом сервере (в Crocus/** лежат сторожа, скопированные
     -- из ics_ua97) — молча уходим на правило по пути, там оно и должно решать
   end
-  local db, how = database_by_rules(file, conn)
-  if db == false then
-    return {}, how .. note -- правило знает, что базы нет: запасное тут только навредит
+  local db, how, failed = database_by_rules(file, conn)
+  if db == nil then
+    db, how, failed = database_by_path(file, conn)
   end
-  if not db then
-    db, how = database_by_path(file, conn)
+  if failed then
+    return {}, how, true
   end
+  -- db == false — правило знает, что базы нет: запасное тут только навредило бы
   return db and { db } or {}, how .. note
 end
 
@@ -559,16 +632,23 @@ end
 ---@param conn table? подключение уже выбрано руками — тогда по правилам только базы
 ---@return { conn: table, dbs: string[], how: string?, list: table[] }? target
 ---@return string? why почему цели нет — для сообщения
+---@return boolean? failed цели нет, потому что сервер не ответил
 function M.resolve(file, list, conn)
   list = list or sql.connections(file)
   if #list == 0 then
     return nil, "не найдено подключений DB_UI_* в .env проекта"
   end
-  conn = conn or M.resolve_connection(file, list)
+  local why
   if not conn then
-    return nil, "не определилось подключение"
+    conn, why = M.resolve_connection(file, list)
   end
-  local dbs, how = M.resolve_databases(file, conn, list)
+  if not conn then
+    return nil, why or "не определилось подключение", why and true
+  end
+  local dbs, how, failed = M.resolve_databases(file, conn, list)
+  if failed then
+    return nil, how, true
+  end
   if #dbs == 0 then
     return nil, "не определилась база" .. (how and (" (" .. how .. ")") or "")
   end
@@ -584,7 +664,8 @@ local EVERY_SERVER = { icsmaster = true }
 ---каждом сервере (EVERY_SERVER), если на том сервере такая база есть. Только для
 ---выкладки по правилам: подключение, выбранное руками, значит «туда и только туда».
 ---Alter-скрипты — всегда на один сервер, даже с «-- master».
----@return { conn: table, databases: string[] }[]
+---@return { conn: table, databases: string[] }[]? others nil — какой-то сервер не ответил
+---@return string? why
 function M.other_servers(file, conn, dbs, list)
   -- строка цели называет один сервер — значит «туда и только туда», как выбор руками
   if M.pinned(file) then
@@ -609,9 +690,15 @@ function M.other_servers(file, conn, dbs, list)
     local other_host = other and sql.host(other):lower()
     if other and not seen[other_host] then
       seen[other_host] = true
+      local names, err = server_databases(other)
+      if not names then
+        return nil,
+          unanswered(other, err)
+            .. " — неизвестно, есть ли там объект; выложить без него: :SqlDeploy! или :SqlDeploy <подключение>"
+      end
       local here = {}
       for _, db in ipairs(shared) do
-        here[#here + 1] = server_databases(other)[db:lower()]
+        here[#here + 1] = names[db:lower()]
       end
       if #here > 0 then
         out[#out + 1] = { conn = other, databases = here }
@@ -719,13 +806,17 @@ function M.pick(opts, cb)
     if not conn then
       return notify("отменено")
     end
-    local dbs, how
+    local dbs, how, failed
     if opts.database and opts.database ~= "" then
       dbs, how = { opts.database }, "база указана явно"
     elseif ctx and ctx.db and ctx.conn == conn.name then
       dbs, how = { ctx.db }, "база окна"
     else
-      dbs, how = M.resolve_databases(file, conn, list)
+      dbs, how, failed = M.resolve_databases(file, conn, list)
+    end
+    -- и при url_fallback: молчащий сервер — не повод уйти в базу из URL
+    if failed then
+      return notify(how, vim.log.levels.ERROR)
     end
     -- для статуса — то, что дали правила, без базы из URL: статус показывает, куда
     -- уедет файл, а не где ещё поищут объект
@@ -764,9 +855,15 @@ function M.pick(opts, cb)
   if not opts.bang then
     -- подключение окна важнее правил: в нём могли выбрать другое вручную, и K внутри
     -- ответа должен остаться там же, а не уехать обратно по правилам файла
-    local conn = (ctx and ctx.conn and sql.by_name(list, ctx.conn)) or M.resolve_connection(file, list)
+    local conn, why = ctx and ctx.conn and sql.by_name(list, ctx.conn), nil
+    if not conn then
+      conn, why = M.resolve_connection(file, list)
+    end
     if conn then
       return go(conn)
+    end
+    if why then
+      notify(why, vim.log.levels.ERROR)
     end
   end
   sql.select(list, opts.prompt or "Подключение:", go, file)
@@ -777,7 +874,7 @@ function M.setup()
   -- меняются они редко, а запрос к серверу синхронный. Но если базу только что
   -- завели или поправили правила, перезапускать nvim ради этого не надо.
   vim.api.nvim_create_user_command("SqlCacheClear", function()
-    db_cache, mask_cache, json_cache = {}, {}, {}
+    db_cache, mask_cache, json_cache, failures = {}, {}, {}, {}
     -- иначе статус продолжал бы показывать то, что вышло по старым правилам
     for _, buf in ipairs(vim.api.nvim_list_bufs()) do
       if vim.b[buf].sqltarget and not vim.b[buf].sqlctx then

@@ -408,25 +408,49 @@ function M.run(o, cb)
   end
 end
 
----Разовый запрос одной колонки через sqlcmd, синхронно (ответ короткий и быстрый).
-function M.query(conn, database, sql)
-  if not M.ensure() then
-    return {}
+---Первая строка вывода sqlcmd, по которой понятно, что случилось: шапка «Msg N, Level …»
+---без самого текста ничего не говорит.
+local function first_error(text)
+  for line in text:gmatch("[^\r\n]+") do
+    line = vim.trim(line)
+    if line ~= "" and not line:match("rows affected") and not line:match("^Msg %d+,") then
+      return line
+    end
   end
-  local args, env = M.auth_args(conn.url)
+end
+
+---Разовый запрос одной колонки через sqlcmd, синхронно (ответ короткий и быстрый).
+---@return string[] rows
+---@return string? err запрос не выполнен; пустой rows без err — сервер ответил «ничего нет»
+function M.query(conn, database, sql)
+  if vim.fn.executable("sqlcmd") ~= 1 then
+    return {}, "sqlcmd не найден в PATH"
+  end
+  local parsed, args, env = pcall(M.auth_args, conn.url)
+  if not parsed then
+    return {}, "не разобрался URL подключения" -- сам текст ошибки может содержать учётку
+  end
   local cmd = vim.list_extend({ "sqlcmd" }, args)
   vim.list_extend(cmd, { "-d", database })
   -- -h-1 -W: без заголовка и без выравнивания пробелами, -l 10: не ждать минуту,
   -- если сервера нет на месте
   vim.list_extend(cmd, M.args({ query = "SET NOCOUNT ON; " .. sql }))
   vim.list_extend(cmd, { "-l", "10", "-h-1", "-W" })
-  local res = vim.system(cmd, { env = env }):wait()
+  local ok, res = pcall(function()
+    return vim.system(cmd, { env = env }):wait()
+  end)
+  if not ok then
+    local code = tostring(res):match("%f[%w]E%u+")
+    return {}, "sqlcmd не запустился" .. (code and (" (" .. code .. ")") or "")
+  end
+  if res.code ~= 0 then
+    local text = M.output_to_utf8((res.stdout or "") .. (res.stderr or ""))
+    return {}, first_error(text) or ("sqlcmd вернул " .. res.code)
+  end
   local rows = {}
-  if res.code == 0 then
-    for line in M.output_to_utf8(res.stdout or ""):gmatch("[^\r\n]+") do
-      if not line:match("rows affected") then
-        rows[#rows + 1] = line
-      end
+  for line in M.output_to_utf8(res.stdout or ""):gmatch("[^\r\n]+") do
+    if not line:match("rows affected") then
+      rows[#rows + 1] = line
     end
   end
   return rows

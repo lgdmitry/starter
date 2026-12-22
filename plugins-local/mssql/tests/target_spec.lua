@@ -446,3 +446,125 @@ go
     eq("по пути ics_ua97/**", how)
   end)
 end)
+
+describe("сервер не ответил — это не «базы нет»", function()
+  ---target с серверами, у которых можно «выключить» ответ: down.dgsql = "timeout".
+  local function flaky(down)
+    local sql = t.fresh()
+    local servers = vim.deepcopy(SERVERS)
+    for host, err in pairs(down) do
+      servers[host].down = err
+    end
+    local log = t.stub_sql(sql, servers, CONNS)
+    return require("mssql.target"), servers, log, sql
+  end
+
+  local SILENT = "dgsql_dev не ответил: timeout"
+
+  for _, case in ipairs({
+    { "по правилу пути", ROOT .. "/ics_ua97/a_PRC.sql" },
+    { "по первой строке Alter-файла", ROOT .. "/Alter/Alter_2609/buh.sql" },
+    { "по папке (без правил)", PLAIN .. "/DEV_NEW/x_PRC.sql" },
+    { "по маске сторожа", ROOT .. "/ics_ua97/g_PRC.sql" },
+  }) do
+    it(case[1], function()
+      local target = flaky({ dgsql = "timeout" })
+      local dbs, how, failed = target.resolve_databases(case[2], conn("dgsql_dev"), CONNS)
+      eq({}, dbs)
+      eq(SILENT, how)
+      eq(true, failed)
+    end)
+  end
+  it("по строке цели", function()
+    local target = flaky({ crocus = "timeout" })
+    local dbs, how = target.resolve_databases(PLAIN .. "/misc/pinned.sql", conn("crocus_dev"), CONNS)
+    eq({}, dbs)
+    eq("crocus_dev не ответил: timeout", how)
+  end)
+  it("реестр usBases не ответил — по маске не «пусто»", function()
+    local target, _, _, sql = flaky({})
+    local query = sql.query
+    sql.query = function(c, db, text)
+      if text:find("usBases", 1, true) then
+        return {}, "timeout"
+      end
+      return query(c, db, text)
+    end
+    local dbs, how = target.resolve_databases(ROOT .. "/ics_ua97/g_PRC.sql", conn("dgsql_dev"), CONNS)
+    eq({}, dbs)
+    eq(SILENT, how)
+    sql.query = query
+    target.setup()
+    vim.cmd("SqlCacheClear")
+    eq({ "datagroup", "ics_ua97" }, (target.resolve_databases(ROOT .. "/ics_ua97/g_PRC.sql", conn("dgsql_dev"), CONNS)))
+  end)
+  it(
+    "ошибка не кэшируется, но несколько секунд помнится",
+    function()
+      local target, servers, log = flaky({ dgsql = "timeout" })
+      local file = ROOT .. "/ics_ua97/a_PRC.sql"
+      target.resolve_databases(file, conn("dgsql_dev"), CONNS)
+      servers.dgsql.down = nil
+      local _, how = target.resolve_databases(file, conn("dgsql_dev"), CONNS)
+      eq(SILENT, how)
+      eq(1, #log.queries, "повторного тайм-аута не ждём")
+      target.setup()
+      vim.cmd("SqlCacheClear")
+      eq({ "ics_ua97" }, (target.resolve_databases(file, conn("dgsql_dev"), CONNS)))
+    end
+  )
+  it("по истечении срока — новый запрос", function()
+    local target, servers = flaky({ dgsql = "timeout" })
+    target.failure_ttl = 0
+    local file = ROOT .. "/ics_ua97/a_PRC.sql"
+    target.resolve_databases(file, conn("dgsql_dev"), CONNS)
+    servers.dgsql.down = nil
+    eq({ "ics_ua97" }, (target.resolve_databases(file, conn("dgsql_dev"), CONNS)))
+  end)
+  it("один из dev-серверов молчит — подключение не угадывается", function()
+    local target = flaky({ crocus = "timeout" })
+    local chosen, why = target.resolve_connection(PLAIN .. "/DEV_NEW/x_PRC.sql", CONNS)
+    eq(nil, chosen)
+    eq("crocus_dev не ответил: timeout", why)
+    local resolved, reason = target.resolve(PLAIN .. "/DEV_NEW/x_PRC.sql", CONNS)
+    eq(nil, resolved)
+    eq(why, reason)
+  end)
+  it("pick: причина и вопрос, какое подключение", function()
+    local target, _, log, sql = flaky({ crocus = "timeout" })
+    local asked
+    sql.select = function(_, _, cb)
+      asked = true
+      cb(nil)
+    end
+    target.pick({ file = PLAIN .. "/DEV_NEW/x_PRC.sql" }, function() end)
+    eq(true, asked)
+    eq("crocus_dev не ответил: timeout", log.notes[1].msg)
+  end)
+  it(
+    "pick: сервер молчит — сообщение, а не база из URL",
+    function()
+      local target, _, log = flaky({ dgsql = "timeout" })
+      local called
+      target.pick({ file = ROOT .. "/ics_ua97/a_PRC.sql", url_fallback = true }, function()
+        called = true
+      end)
+      eq(nil, called)
+      eq({ { msg = SILENT, level = vim.log.levels.ERROR } }, log.notes)
+    end
+  )
+  it("другие серверы: неизвестно, есть ли там объект, — отказ", function()
+    local target = flaky({ crocus = "timeout" })
+    local also, why =
+      target.other_servers(ROOT .. "/icsMaster/f_PRC.sql", conn("dgsql_dev"), { "icsMaster" }, CONNS)
+    eq(nil, also)
+    t.truthy(why:find("^crocus_dev не ответил: timeout"), why)
+    t.truthy(why:find(":SqlDeploy!", 1, true), why)
+  end)
+  it("список баз — ошибка, а не пустой список", function()
+    local target = flaky({ dgsql = "timeout" })
+    local dbs, err = target.databases(conn("dgsql_dev"))
+    eq(nil, dbs)
+    eq(SILENT, err)
+  end)
+end)

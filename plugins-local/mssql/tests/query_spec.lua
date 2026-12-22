@@ -1387,3 +1387,30 @@ describe("выгрузка по секциям", function()
     end)
   end)
 end)
+
+describe("сервер не ответил при выборе базы", function()
+  it(":SqlConn показывает ошибку, а не список", function()
+    local q, log = setup()
+    q.open_file({ args = "", bang = false })
+    vim.cmd("stopinsert")
+    local sql = require("mssql.conn")
+    sql.query = function()
+      return {}, "timeout"
+    end
+    -- список баз уже спрашивали при открытии запроса
+    require("mssql.target").setup()
+    vim.cmd("SqlCacheClear")
+    local asked = {}
+    vim.ui.select = function(items, opts, cb)
+      asked[#asked + 1] = opts.prompt
+      if #asked == 1 then
+        cb(items[1])
+      end
+    end
+    q.switch()
+    eq(1, #asked, "спросили только подключение")
+    local note = log.notes[#log.notes]
+    eq(vim.log.levels.ERROR, note.level)
+    t.truthy(note.msg:find("не ответил: timeout", 1, true), note.msg)
+  end)
+end)

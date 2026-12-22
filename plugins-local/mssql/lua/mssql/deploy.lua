@@ -219,7 +219,14 @@ end
 ---@param by_rules boolean подключение выбрано правилами — тогда и на другие серверы
 local function runner(by_rules)
   return function(conn, databases, file, how)
-    local also = by_rules and target.other_servers(file, conn, databases, sql.connections(file)) or {}
+    local also = {}
+    if by_rules then
+      local others, why = target.other_servers(file, conn, databases, sql.connections(file))
+      if not others then
+        return notify(why, vim.log.levels.ERROR)
+      end
+      also = others
+    end
     run_jobs({ { conn = conn, databases = databases, file = file, how = how, also = also } })
   end
 end
@@ -376,8 +383,15 @@ function M.deploy_files(files, opts)
         bad[#bad + 1] = vim.fn.fnamemodify(file, ":t") .. ": " .. why
       else
         -- выбранное руками подключение — только туда, как у :SqlDeploy!
-        local also = not chosen and target.other_servers(file, t.conn, t.dbs, list) or {}
-        jobs[#jobs + 1] = { conn = t.conn, databases = t.dbs, file = file, how = t.how, also = also }
+        local also, unknown = {}, nil
+        if not chosen then
+          also, unknown = target.other_servers(file, t.conn, t.dbs, list)
+        end
+        if also then
+          jobs[#jobs + 1] = { conn = t.conn, databases = t.dbs, file = file, how = t.how, also = also }
+        else
+          bad[#bad + 1] = vim.fn.fnamemodify(file, ":t") .. ": " .. unknown
+        end
       end
     end
     if #bad > 0 then

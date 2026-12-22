@@ -268,3 +268,60 @@ describe("sqlcmd не запустился", function()
     launch("auth")
   end)
 end)
+
+describe("query", function()
+  ---M.query с подменённым запуском: system — то, что делает vim.system(...):wait().
+  local function query(system)
+    local sql = t.fresh()
+    sql.ensure = function()
+      return true
+    end
+    sql.auth_args = function()
+      return { "-S", "h" }, {}
+    end
+    local real, executable = vim.system, vim.fn.executable
+    vim.fn.executable = function()
+      return 1
+    end
+    vim.system = function()
+      local res = system()
+      return {
+        wait = function()
+          return res
+        end,
+      }
+    end
+    local ok, rows, err = pcall(sql.query, { name = "c", url = "" }, "d", "select 1")
+    vim.system, vim.fn.executable = real, executable
+    assert(ok, rows)
+    return rows, err
+  end
+
+  it("ответ — строки без ошибки", function()
+    local rows, err = query(function()
+      return { code = 0, stdout = "a\r\nb\r\n(2 rows affected)\r\n", stderr = "" }
+    end)
+    eq({ "a", "b" }, rows)
+    eq(nil, err)
+  end)
+  it("ошибка — первая содержательная строка вывода", function()
+    local rows, err = query(function()
+      return { code = 1, stdout = "\r\nMsg 4060, Level 11, State 1\r\nCannot open database\r\n", stderr = "" }
+    end)
+    eq({}, rows)
+    eq("Cannot open database", err)
+  end)
+  it("пустой вывод — код возврата", function()
+    local _, err = query(function()
+      return { code = 7, stdout = "", stderr = "" }
+    end)
+    eq("sqlcmd вернул 7", err)
+  end)
+  it("sqlcmd не запустился — причина, а не исключение", function()
+    local rows, err = query(function()
+      error("ENOENT: no such file or directory")
+    end)
+    eq({}, rows)
+    eq("sqlcmd не запустился (ENOENT)", err)
+  end)
+end)

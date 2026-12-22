@@ -77,7 +77,8 @@ local function parse(url)
   return host or "", db or ""
 end
 
----Подставной транспорт: servers = { host = { dbs = {...}, usbases = { db = mask } } }.
+---Подставной транспорт: servers = { host = { dbs = {...}, usbases = { db = mask } } };
+---down = "текст" у хоста — сервер не отвечает с этой ошибкой.
 ---Возвращает журнал запросов — по нему видно, куда ходили.
 function M.stub_sql(sql, servers, conns)
   local log = { notes = {}, queries = {} }
@@ -92,6 +93,9 @@ function M.stub_sql(sql, servers, conns)
     local host = parse(conn.url)
     local srv = servers[host] or { dbs = {} }
     log.queries[#log.queries + 1] = host .. "/" .. database .. ": " .. text
+    if srv.down then
+      return {}, srv.down
+    end
     if text:find("sys.databases", 1, true) then
       return vim.deepcopy(srv.dbs)
     end

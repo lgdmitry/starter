@@ -461,3 +461,18 @@ describe("заголовок внутри комментария", function()
     eq({ "dgsql_dev/datagroup comment_PRC.sql" }, log.steps)
   end)
 end)
+
+describe("второй сервер не ответил", function()
+  it("пачка не выкладывается, в причине — подсказка", function()
+    local servers = vim.deepcopy(fx.SERVERS)
+    servers.crocus.down = "timeout"
+    local saved = fx.SERVERS
+    fx.SERVERS = servers
+    local ok, log, last = pcall(deploy, { "icsMaster/f_PRC.sql" })
+    fx.SERVERS = saved
+    assert(ok, log)
+    eq({}, log.steps)
+    t.truthy(last:find("crocus_dev не ответил: timeout", 1, true), last)
+    t.truthy(last:find(":SqlDeploy <подключение>", 1, true), last)
+  end)
+end)

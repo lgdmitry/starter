@@ -244,6 +244,14 @@ instead of by the rules.
 
 ## Target resolution
 
+A server that doesn't answer is not «no such database»: the command says
+`<connection> не ответил: <error>` (the first meaningful line of `sqlcmd`
+output) instead of falling back to another rule. If a dev connection is silent
+while the server is being chosen among them, you are asked; if the repo's other
+server is silent, an `icsMaster` file is not deployed (`!` or a named
+connection skips that server). Errors are not cached, only remembered for about
+5 s so that one command doesn't wait for a timeout at every rule.
+
 A `-- sqlquery: conn/db` first line (the persistent query's header; any number
 of BOMs before it is fine) beats every rule below, in any `.sql` file: `<leader>dd`,
 `K`, completion and the status line go to that connection and database without

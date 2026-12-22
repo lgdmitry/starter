@@ -413,8 +413,10 @@ end
 ---Спросить базу на сервере подключения. Первыми — preferred (если они есть на этом
 ---сервере), за ними база из URL, дальше все остальные базы сервера.
 local function choose_db(conn, preferred, cb)
-  local ok, names = pcall(target.databases, conn)
-  names = ok and names or {}
+  local names, err = target.databases(conn)
+  if not names then
+    return notify(err, vim.log.levels.ERROR)
+  end
   local known = {}
   for _, db in ipairs(names) do
     known[db:lower()] = db
@@ -431,8 +433,7 @@ local function choose_db(conn, preferred, cb)
   local url_db = sql.url_db(conn)
   for _, db in ipairs(preferred) do
     if db:lower() ~= url_db:lower() then
-      -- список баз не получили (сервер недоступен) — предложенные всё равно покажем
-      add(#names == 0 and db or known[db:lower()])
+      add(known[db:lower()])
     end
   end
   add(url_db)
