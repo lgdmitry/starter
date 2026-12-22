@@ -1557,6 +1557,7 @@ function M.setup()
   vim.api.nvim_create_user_command("SqlLint", function(o)
     local buf = vim.api.nvim_get_current_buf()
     vim.b[buf].sqllint_all = o.bang or nil
+    vim.b[buf].sqllint_edited = true -- попросили явно: дальше обновлять, как после правки
     M.lint(buf)
   end, {
     bang = true,
@@ -1564,6 +1565,40 @@ function M.setup()
   })
 
   local group = vim.api.nvim_create_augroup("sqllint", { clear = true })
+  -- Сами проверяем только буфер, который уже правили: файл, открытый почитать (или
+  -- поднятый сессией), линтер не касается — и не запускает git ls-files на старте nvim.
+  local function lint_edited(buf)
+    if not vim.api.nvim_buf_is_valid(buf) then
+      return
+    end
+    if vim.bo[buf].modified then
+      vim.b[buf].sqllint_edited = true
+    end
+    if vim.b[buf].sqllint_edited then
+      M.lint(buf)
+    end
+  end
+  vim.api.nvim_create_autocmd("BufReadPost", {
+    group = group,
+    pattern = "*.sql",
+    desc = "sqllint: перечитанный с диска файл снова не правленый",
+    callback = function(ev)
+      vim.b[ev.buf].sqllint_edited = nil
+      vim.diagnostic.reset(ns, ev.buf)
+    end,
+  })
+  -- на BufWritePost 'modified' уже снят, а правку без insert (dd, p) до записи мог никто
+  -- не заметить
+  vim.api.nvim_create_autocmd("BufWritePre", {
+    group = group,
+    pattern = "*.sql",
+    desc = "sqllint: запомнить, что буфер правили",
+    callback = function(ev)
+      if vim.bo[ev.buf].modified then
+        vim.b[ev.buf].sqllint_edited = true
+      end
+    end,
+  })
   -- gitsigns сообщает, когда пересчитал ханки, — только после этого известно, какие
   -- строки изменены; InsertLeave / BufWritePost — для файлов, где gitsigns нет.
   vim.api.nvim_create_autocmd("User", {
@@ -1573,16 +1608,16 @@ function M.setup()
     callback = function(ev)
       local buf = ev.data and ev.data.buffer
       if buf then
-        M.lint(buf)
+        lint_edited(buf)
       end
     end,
   })
-  vim.api.nvim_create_autocmd({ "FileType", "BufWritePost", "InsertLeave" }, {
+  vim.api.nvim_create_autocmd({ "BufWritePost", "InsertLeave" }, {
     group = group,
-    pattern = { "sql", "*.sql" },
+    pattern = "*.sql",
     desc = "sqllint",
     callback = function(ev)
-      M.lint(ev.buf)
+      lint_edited(ev.buf)
     end,
   })
 end

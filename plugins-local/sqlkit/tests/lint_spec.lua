@@ -898,6 +898,84 @@ describe("большие файлы", function()
   )
 end)
 
+describe("когда линтер запускается сам", function()
+  ---Открыть временный .sql с подменённым lint.lint; fn(buf, runs, update)
+  local function with_file(fn)
+    local path = vim.fn.tempname() .. ".sql"
+    vim.fn.writefile({ "select 1" }, path)
+    local orig, n = lint.lint, 0
+    lint.lint = function()
+      n = n + 1
+    end
+    lint.setup()
+    vim.cmd.edit(vim.fn.fnameescape(path))
+    local buf = vim.api.nvim_get_current_buf()
+    vim.bo[buf].filetype = "sql"
+    local ok, err = pcall(fn, buf, function()
+      return n
+    end, function()
+      vim.api.nvim_exec_autocmds("User", { pattern = "GitSignsUpdate", data = { buffer = buf } })
+    end)
+    lint.lint = orig
+    vim.api.nvim_create_augroup("sqllint", { clear = true })
+    vim.api.nvim_buf_delete(buf, { force = true })
+    vim.fn.delete(path)
+    if not ok then
+      error(err, 0)
+    end
+  end
+  local function change(buf)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "select 2" })
+  end
+
+  it("файл открыли и не правили — молчит", function()
+    with_file(function(_, runs, update)
+      update()
+      vim.api.nvim_exec_autocmds("InsertLeave", {})
+      vim.cmd("silent write")
+      eq(0, runs())
+    end)
+  end)
+  it("после правки — на обновление gitsigns, и после записи тоже", function()
+    with_file(function(buf, runs, update)
+      change(buf)
+      update()
+      eq(1, runs())
+      vim.cmd("silent write")
+      eq(2, runs())
+      update()
+      eq(3, runs())
+    end)
+  end)
+  it(
+    "правку, которую до записи никто не видел, ловит сама запись",
+    function()
+      with_file(function(buf, runs)
+        change(buf)
+        vim.cmd("silent write")
+        eq(1, runs())
+      end)
+    end
+  )
+  it("перечитанный с диска файл снова не правленый", function()
+    with_file(function(buf, runs, update)
+      change(buf)
+      update()
+      vim.cmd("silent edit!")
+      update()
+      eq(1, runs())
+    end)
+  end)
+  it(":SqlLint работает и без правки", function()
+    with_file(function(_, runs, update)
+      vim.cmd("SqlLint")
+      eq(1, runs())
+      update()
+      eq(2, runs())
+    end)
+  end)
+end)
+
 describe("границы пакета", function()
   it("GO 5 и GO с комментарием кончают пакет", function()
     for _, go in ipairs({ "go", "go 5", "GO -- next", "go 2 -- twice" }) do

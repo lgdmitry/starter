@@ -184,7 +184,10 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   lines changed vs git — gitsigns hunks, re-run on `User GitSignsUpdate`; a
   file not yet added to git counts as new entirely (gitsigns doesn't attach
   to untracked files, so `git ls-files` is asked once per buffer). With no
-  changed lines the file is not parsed at all. `:SqlLint!`
+  changed lines the file is not parsed at all. It runs by itself only in a buffer
+  that has been edited since it was read (`b:sqllint_edited`): a file opened just to
+  read, or restored by a session, gets no diagnostics and costs no `git` at startup;
+  `:SqlLint` asks for them explicitly. `:SqlLint!`
   switches the buffer to the whole file, `:SqlLint` back. Token rules are
   WARN, structural ones are HINT — heuristics over a pre-pass (`annotate`:
   paren depth, GO batches, the procedure and its END, begin/try/case stack),
