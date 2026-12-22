@@ -633,6 +633,36 @@ describe("правила скилла 1.5.9", function()
   end)
 end)
 
+describe("имя через точку", function()
+  local body = { "  select", "     a", "  from T", "  order by a" }
+  local function create(name)
+    return found(
+      src(vim.list_extend({ "CREATE PROCEDURE " .. name, "AS BEGIN" }, vim.list_extend({}, body))) .. "\nEND"
+    )
+  end
+
+  it("CREATE PROC: имя процедуры — последняя часть", function()
+    eq({ "6:S24" }, create("[dat].[dbo].[em_GetX]"))
+    eq({}, create("[x_get].[dbo].[em_InsX]"))
+    -- оборванная точка: имя — то, что успели прочитать
+    eq({ "7:S24" }, create("dbo.em_GetX.\n(@a int)"))
+  end)
+  it("GRANT: объект — последняя часть, подчёркивается до неё", function()
+    local line = "GRANT EXEC ON [dat].[dbo].[cht_IPGetRooms] TO [gn_DBO]"
+    local d = lint.check({ line })[1]
+    eq({ "P14", 0, #"GRANT EXEC ON [dat].[dbo].[cht_IPGetRooms]" }, { d.code, d.col, d.end_col })
+    eq({}, found("GRANT EXEC ON [x_IPGet].[dbo].[cht_GetRooms] TO [gn_DBO]"))
+    eq({ "1:P14" }, found("GRANT EXEC ON dbo.cht_IPGetRooms."))
+  end)
+  it("EXEC: имя — последняя часть, параметры после него", function()
+    eq({ "1:S12" }, found("exec [dat].[dbo].[SampleProc] 1"))
+    eq({ "1:S12" }, found("exec dbo.SampleProc. 1"))
+    eq({}, found("exec [dat].[dbo].[sp_x] 1"))
+    eq({}, found(proc({ "  exec [MSDB].[dbo].[sysmail_x]" })))
+    eq({ "3:S51" }, found(proc({ "  exec [dat].[dbo].[SampleProc]" })))
+  end)
+end)
+
 describe("гигиена переменных (task-blockers §A.2 / §A.6)", function()
   it(
     "A2: не используется, только присваивается, таблица только заполняется; @c — A6",

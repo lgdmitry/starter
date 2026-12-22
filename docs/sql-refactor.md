@@ -207,7 +207,7 @@
       `deploy.loaded_buffer`, `target.first_line`); последним двум нужны только загруженные.
 - [x] 4. **Запись строки `-- sqlquery:` в буфер** со снятием BOM — одна на `bind` и `pin`,
       и один сброс `b:db` с `b:sqlcomplete_tried` вместо трёх.
-- [ ] 5. **Имя через точку в линтере** — один разбор для `annotate`, `rules.grant_ip` и
+- [x] 5. **Имя через точку в линтере** — один разбор для `annotate`, `rules.grant_ip` и
       `parse_exec` (`sqlkit/lint.lua`).
 - [ ] 6. **Разделить `query.lua`**: секции с выполнением — в `sections.lua`, выгрузка — в
       `export.lua`. `deploy` перестаёт зависеть от `query` ради `section_below`.

@@ -81,6 +81,21 @@ local function unbracket(s)
   return (s:gsub("^%[", ""):gsub("%]$", ""))
 end
 
+---Имя через точку, начатое в k: части без скобок; at — индекс, где разбор встал
+---(последняя часть, а после оборванной точки — токен за ней); after — первый токен за
+---именем. stop — слово, которым имя не бывает.
+local function dotted_name(sig, k, stop)
+  local parts = {}
+  while sig[k] and (sig[k].k == "word" or sig[k].k == "ident") and not (stop and is_word(sig[k], stop)) do
+    parts[#parts + 1] = unbracket(sig[k].s)
+    if not (sig[k + 1] and sig[k + 1].k == "dot") then
+      return parts, k, k + 1
+    end
+    k = k + 2
+  end
+  return parts, k, k
+end
+
 ---Предпроход для структурных правил. Каждому токену: d — глубина скобок, b — номер
 ---батча (GO), el — строка конца, in_try — внутри begin try; end — closes (что он
 ---закрыл: begin / try / catch / case), else — case_else. Батчу — first / last, proc
@@ -136,15 +151,8 @@ local function annotate(sig)
       if is_word(sig[i], "create", "alter") then
         local j = is_word(sig[i + 1], "or") and i + 3 or i + 1
         if is_word(sig[j], "proc", "procedure") then
-          local k, name = j + 1, ""
-          while sig[k] and (sig[k].k == "word" or sig[k].k == "ident") do
-            name = unbracket(sig[k].s)
-            if not (sig[k + 1] and sig[k + 1].k == "dot") then
-              break
-            end
-            k = k + 2
-          end
-          b.proc = name
+          local parts = dotted_name(sig, j + 1)
+          b.proc = parts[#parts] or ""
           break
         end
       end
@@ -240,22 +248,14 @@ local function parse_exec(sig, i)
   if sig[k] and sig[k].k == "var" and sig[k + 1] and sig[k + 1].s == "=" then
     ret, k = sig[k], k + 2
   end
-  local name, parts = nil, {}
-  while sig[k] and (sig[k].k == "word" or sig[k].k == "ident") and not is_word(sig[k], "as") do
-    name = unbracket(sig[k].s):lower()
-    parts[#parts + 1] = name
-    if sig[k + 1] and sig[k + 1].k == "dot" then
-      k = k + 2
-    else
-      k = k + 1
-      break
-    end
-  end
+  local parts, _, after = dotted_name(sig, k, "as")
+  local name = parts[#parts] and parts[#parts]:lower()
   if not name or name:match("^sp_") or name:match("^xp_") then
     return nil
   end
-  local db = #parts >= 3 and (parts[1] == "msdb" or parts[1] == "master")
-  return { ret = ret, name = name, k = k, db = db }
+  local first = #parts >= 3 and parts[1]:lower()
+  local db = first == "msdb" or first == "master"
+  return { ret = ret, name = name, k = after, db = db }
 end
 
 local rules = {}
@@ -464,14 +464,8 @@ function rules.grant_ip(sig, add)
         j = j + 1
       end
       if is_word(sig[j], "on") then
-        local k, name = j + 1, nil
-        while sig[k] and (sig[k].k == "word" or sig[k].k == "ident") do
-          name = unbracket(sig[k].s)
-          if not (sig[k + 1] and sig[k + 1].k == "dot") then
-            break
-          end
-          k = k + 2
-        end
+        local parts, k = dotted_name(sig, j + 1)
+        local name = parts[#parts]
         if name and name:match("^%w+_IP%u") then
           add(
             t,
