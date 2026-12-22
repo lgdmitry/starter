@@ -800,6 +800,47 @@ function M.search_order(dbs, how, url_db, first)
   return vim.list_extend(rest, { url_db }), how .. ", потом база из URL", false
 end
 
+---Спросить базу на сервере подключения. Первыми — preferred (если они есть на этом
+---сервере), за ними база из URL, дальше все остальные базы сервера.
+function M.choose_db(conn, preferred, cb)
+  local notify = sql.notifier("SqlQuery")
+  local names, err = M.databases(conn)
+  if not names then
+    return notify(err, vim.log.levels.ERROR)
+  end
+  local known = {}
+  for _, db in ipairs(names) do
+    known[db:lower()] = db
+  end
+  local order, seen = {}, {}
+  local function add(db)
+    if db and db ~= "" and not seen[db:lower()] then
+      seen[db:lower()] = true
+      order[#order + 1] = db
+    end
+  end
+  -- база из URL — не выбор, а то, что записали в config.sqldbs; правила файла и
+  -- прежняя база буфера говорят о намерении больше, поэтому она после них
+  local url_db = sql.url_db(conn)
+  for _, db in ipairs(preferred) do
+    if db:lower() ~= url_db:lower() then
+      add(known[db:lower()])
+    end
+  end
+  add(url_db)
+  for _, db in ipairs(names) do
+    add(db)
+  end
+  if #order == 0 then
+    return notify("на " .. conn.name .. " не нашлось баз", vim.log.levels.ERROR)
+  end
+  vim.ui.select(order, { prompt = ("База на %s:"):format(conn.name) }, function(db)
+    if db then
+      cb(db)
+    end
+  end)
+end
+
 ---Подключение и базы для файла: сначала по правилам, а если однозначно не выходит —
 ---спрашиваем. Форма одна на все команды, поэтому всё различие вынесено в opts.
 ---@param opts table

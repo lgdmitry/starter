@@ -14,6 +14,8 @@ return {
       require("mssql.deploy").setup()
       require("mssql.object").setup()
       require("mssql.query").setup()
+      require("mssql.sections").setup()
+      require("mssql.export").setup()
       require("mssql.complete").setup()
     end,
   },

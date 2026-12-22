@@ -95,7 +95,8 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   the connection with that host (or says there is none — the same name in the
   current database is another object), `:SqlRows` selects the full name over
   the current connection, `gf` and usages take the last part.
-- `plugins-local/mssql/lua/mssql/query.lua` — `:SqlQueryFile [name]`
+- `plugins-local/mssql/lua/mssql/query.lua` (query files; running them is
+  `sections.lua`, exporting is `export.lua`) — `:SqlQueryFile [name]`
   (`<leader>dt`; not `<leader>dp` — that is LazyVim's profiler group): a query
   buffer bound to the connection and database of the current file, a new
   persistent one every time, opened in the current
@@ -137,10 +138,10 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   range (`:'<,'>SqlRun`, `:5,10SqlExport`) is always whole lines.
   A `-- sqlquery: conn/db` line *below* the
   first one starts a section that runs on its own connection
-  (`mssql.query.sections`): the same query against dev and test in one file,
+  (`mssql.sections.sections`): the same query against dev and test in one file,
   answers in one window, each under its section's header. A line continuing
   something opened above — a block comment (nested too), a string literal, a
-  `[…]` or `"…"` name — is not a header (`mssql.query.headers`), so a
+  `[…]` or `"…"` name — is not a header (`mssql.sections.headers`), so a
   commented-out section doesn't run on its own connection; anything left
   unterminated hides every header below it (the server rejects such a batch
   anyway). The file is tokenized only when a header-like line exists below the
@@ -376,7 +377,7 @@ broken byte costs one U+FFFD and not all the Cyrillic; only inside damaged UTF-8
 does a line go as cp1251 (stderr may use another code page).
 
 The answer window (`:SqlRun`, `<leader>dx`) truncates columns at 255 chars
-(`mssql.query.column_width`, `sqlcmd -y/-Y`).
+(`mssql.sections.column_width`, `sqlcmd -y/-Y`).
 
 In the answer window (`:SqlRun`, `<leader>dx`) `<leader>dO` is `:SqlSave`: it
 writes the shown text to a file. The window is `nofile`, so `:w` does not work.
@@ -399,7 +400,7 @@ is always re-read). If you have left while `sqlcmd` was running (the same test
 as for the answer windows), nothing is moved: the file is only added to the
 buffer list. In a snacks picker / explorer `<leader>do`
 (`<leader>dO` — one connection for the whole batch) exports Tab-selected `.sql`
-files one by one via `mssql.query.export_files`, without opening anything. For
+files one by one via `mssql.export.export_files`, without opening anything. For
 each file a prompt suggests the output path (default `<name>.txt` next to the
 source, as above); a relative answer is taken from the source's folder, and an
 empty answer or Esc skips that file. The connection is picked by the file's own

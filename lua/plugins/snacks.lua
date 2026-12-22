@@ -26,7 +26,7 @@ local by_mtime = {
 -- сработал бы глобальный и попробовал выложить сам буфер пикера, то есть ничего.
 -- <leader>dD — то же, но подключение спрашивается (один раз на всю пачку).
 -- <leader>do / <leader>dO — так же выполнить и выгрузить ответы рядом, как :SqlExport в
--- самом файле (mssql.query.export_files).
+-- самом файле (mssql.export.export_files).
 -- Модуль — по имени, require в момент нажатия: mssql грузится позже разбора этого спека.
 local function sql_action(mod, fn, pick)
   return function(picker)
@@ -56,8 +56,8 @@ local deploy = {
   actions = {
     sql_deploy = sql_action("mssql.deploy", "deploy_files", false),
     sql_deploy_pick = sql_action("mssql.deploy", "deploy_files", true),
-    sql_export = sql_action("mssql.query", "export_files", false),
-    sql_export_pick = sql_action("mssql.query", "export_files", true),
+    sql_export = sql_action("mssql.export", "export_files", false),
+    sql_export_pick = sql_action("mssql.export", "export_files", true),
   },
   win = {
     list = { keys = deploy_keys },

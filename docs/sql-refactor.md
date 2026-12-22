@@ -209,7 +209,7 @@
       и один сброс `b:db` с `b:sqlcomplete_tried` вместо трёх.
 - [x] 5. **Имя через точку в линтере** — один разбор для `annotate`, `rules.grant_ip` и
       `parse_exec` (`sqlkit/lint.lua`).
-- [ ] 6. **Разделить `query.lua`**: секции с выполнением — в `sections.lua`, выгрузка — в
+- [x] 6. **Разделить `query.lua`**: секции с выполнением — в `sections.lua`, выгрузка — в
       `export.lua`. `deploy` перестаёт зависеть от `query` ради `section_below`.
 
 Не трогаем: `lint.lua` длинный, но это список независимых правил; раннеры спек у двух

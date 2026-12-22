@@ -13,7 +13,7 @@
 --
 -- Подключение можно назвать явно: :SqlDeploy! или :SqlDeploy <подключение> [база].
 -- В постоянном запросе (mssql.query) подключение и база — его собственные (b:sqlctx).
--- Файл с секциями (`-- sqlquery:` ниже первой строки, см. mssql.query) без выбранного
+-- Файл с секциями (`-- sqlquery:` ниже первой строки, см. mssql.sections) без выбранного
 -- подключения не выкладывается.
 --
 -- В sql-буферах: <leader>dd (и <F5>, в том числе из insert) — выложить,
@@ -31,7 +31,7 @@
 local sql = require("mssql.conn")
 local target = require("mssql.target")
 local sqlwin = require("mssql.win")
-local query = require("mssql.query")
+local sections = require("mssql.sections")
 
 local M = {}
 
@@ -393,7 +393,7 @@ function M.deploy(opts)
   end
   -- с ! или с названным подключением человек сам выбрал, куда
   if not (opts.bang or opts.fargs[1]) then
-    local line = query.section_below(vim.api.nvim_buf_get_lines(0, 0, -1, false))
+    local line = sections.section_below(vim.api.nvim_buf_get_lines(0, 0, -1, false))
     if line then
       return notify(vim.fn.fnamemodify(file, ":t") .. ": " .. sections_refusal(line), vim.log.levels.ERROR)
     end
@@ -451,7 +451,7 @@ function M.deploy_files(files, opts)
     if vim.fn.isdirectory(file) == 1 or name:lower():sub(-4) ~= ".sql" then
       skipped[#skipped + 1] = name
     else
-      local line = not opts.pick and query.section_below(current_lines(file))
+      local line = not opts.pick and sections.section_below(current_lines(file))
       local err = not line and save_if_modified(file)
       if line then
         bad[#bad + 1] = name .. ": " .. sections_refusal(line)

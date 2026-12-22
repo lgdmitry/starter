@@ -108,4 +108,48 @@ function M.conn(name)
   end
 end
 
+M.FILE = M.ROOT .. "/ics_ua97/a_PRC.sql"
+
+---ui.select отвечает по очереди из answers (подключения — по имени).
+function M.answer(answers)
+  local i = 0
+  vim.ui.select = function(items, opts, cb)
+    i = i + 1
+    for _, item in ipairs(items) do
+      local label = opts.format_item and opts.format_item(item) or item
+      if label == answers[i] then
+        return cb(item)
+      end
+    end
+    error("нет варианта " .. tostring(answers[i]) .. " в " .. vim.inspect(items))
+  end
+end
+
+---Слой запросов заново: файл открыт, сервер подставной, команды всех трёх модулей
+---заведены. Возвращает mssql.query, журнал, mssql.sections и mssql.export.
+function M.setup()
+  vim.cmd("silent! only")
+  vim.cmd("silent! %bwipeout!")
+  -- swap и сессии — свои, временные: чистка запросов смотрит и туда, а на этой машине
+  -- там чужое
+  local swap = vim.fs.normalize(vim.fn.tempname())
+  vim.fn.mkdir(swap, "p")
+  vim.o.directory = swap .. "//"
+  vim.cmd("silent edit! " .. vim.fn.fnameescape(M.FILE))
+  local sql = t.fresh()
+  local log = t.stub_sql(sql, M.SERVERS, M.CONNS)
+  local q = require("mssql.query")
+  q.dir = vim.fs.normalize(vim.fn.tempname()) .. "/sqlquery"
+  q.session_dir = vim.fs.normalize(vim.fn.tempname()) .. "/sessions"
+  q.setup()
+  local sections, export = require("mssql.sections"), require("mssql.export")
+  sections.setup()
+  export.setup()
+  return q, log, sections, export
+end
+
+function M.read(path)
+  return vim.fn.readfile(path)
+end
+
 return M
