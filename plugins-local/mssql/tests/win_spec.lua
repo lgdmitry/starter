@@ -171,3 +171,44 @@ describe("клавиши", function()
     t.truthy(main ~= other)
   end)
 end)
+
+describe("q в единственном окне", function()
+  local function fresh_buffers()
+    local sqlwin = reset()
+    for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+      if buf ~= vim.api.nvim_get_current_buf() then
+        pcall(vim.api.nvim_buf_delete, buf, { force = true })
+      end
+    end
+    return sqlwin
+  end
+
+  it("показывает самый недавний листуемый буфер", function()
+    local sqlwin = fresh_buffers()
+    vim.cmd("enew!")
+    local older = vim.api.nvim_get_current_buf()
+    vim.bo.buflisted = true
+    local recent = vim.api.nvim_create_buf(true, false)
+    -- lastused — в секундах: без паузы оба были бы «одновременно»
+    vim.uv.sleep(1100)
+    vim.api.nvim_set_current_buf(recent)
+    sqlwin.show({ title = "a", text = "1" })
+    vim.cmd("only")
+    buffer_map(0, "q").callback()
+    eq(recent, vim.api.nvim_get_current_buf())
+    t.truthy(older ~= recent)
+  end)
+  it("листуемых нет — пустой буфер", function()
+    local sqlwin = fresh_buffers()
+    sqlwin.show({ title = "a", text = "1" })
+    local answer = vim.api.nvim_get_current_buf()
+    vim.cmd("only")
+    for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+      vim.bo[buf].buflisted = false
+    end
+    buffer_map(0, "q").callback()
+    t.truthy(vim.api.nvim_get_current_buf() ~= answer)
+    eq({ "" }, t.lines(0))
+    eq(nil, vim.b.sqlwin)
+  end)
+end)

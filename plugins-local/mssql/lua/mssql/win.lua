@@ -106,9 +106,28 @@ function M.map_object_keys(buf)
   )
 end
 
+---Что показать вместо ответа, когда его окно закрыть нельзя: самый недавний листуемый
+---буфер, а нет такого — пустой.
+local function show_previous()
+  local current, best = vim.api.nvim_get_current_buf(), nil
+  for _, info in ipairs(vim.fn.getbufinfo({ buflisted = 1 })) do
+    if info.bufnr ~= current and (not best or info.lastused > best.lastused) then
+      best = info
+    end
+  end
+  if best then
+    vim.cmd.buffer(best.bufnr)
+  else
+    vim.cmd("enew")
+  end
+end
+
 ---Закрыть текущее окно и вернуться в from, если оно ещё живо.
 local function close_to(from)
-  vim.cmd("close")
+  -- последнее окно :close не закрывает (E444)
+  if not pcall(vim.cmd, "close") then
+    return show_previous()
+  end
   if from and vim.api.nvim_win_is_valid(from) then
     vim.api.nvim_set_current_win(from)
   end
