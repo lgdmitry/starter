@@ -9,6 +9,7 @@ return {
     config = function()
       require("sqlkit.format").setup()
       require("sqlkit.lint").setup()
+      require("sqlkit.std").setup()
     end,
   },
 }

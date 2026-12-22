@@ -143,6 +143,19 @@ knows nothing about dadbod, `sqlcmd` or connections, and has its own specs in
   column alignment, doubled spaces) is not reported — it was more noise than
   help; a missing space (`@a=1`) still is. The tokenizer and word lists are shared with the formatter in
   `plugins-local/sqlkit/lua/sqlkit/token.lua`.
+- `plugins-local/sqlkit/lua/sqlkit/std.lua` — `:SqlLintStd`: внешний `tools/lint_sql.py` скилла
+  `mssql-repo-skills:sql-standards` как дополнение к `sqlkit.lint`, а не замена: он читает
+  файл с диска и git (не буфер), печатает только `файл:строка: якорь текст`, зато у него ~85
+  правил, в том числе файловые (BOM/CRLF, GRANT, OptionsDB, шапка Desc, `_TAB`/`_FK`/Alter).
+  Запускается асинхронно по `BufWritePost` (изменённые строки vs HEAD, новый файл — весь);
+  `:SqlLintStd!` — весь файл. Диагностика — отдельный namespace, source `lint_sql`. Находки с
+  якорями, которые уже есть у `sqlkit.lint` или чинятся `:SqlFormat` (`std.COVERED`; гигиена
+  там `H1-H4` = наши `A2`/`A6`/`B1`), отбрасываются — иначе строка подчёркнута дважды. Если
+  буфер правили, пока скрипт работал, результат выбрасывается (номера строк уже врут); код
+  выхода 2 прежнюю диагностику не трогает. Путь к скрипту — `vim.g.sqlkit_lint_sql` (по
+  умолчанию репозиторий скиллов на `X:`), интерпретатор — `vim.g.sqlkit_python`; нет скрипта
+  или python — молча ничего. Новое правило в `lint_sql.py` само не дублируется только если
+  его якорь не в `COVERED`; если закрыли правило у себя — добавить якорь туда.
 - `plugins-local/sqlkit/lua/sqlkit/indent.lua` — `indentexpr` for sql buffers, set from
   `plugins-local/sqlkit/indent/sql.lua` (plugin dir is ahead of `$VIMRUNTIME` in rtp, and
   `LazyVim.set_default` doesn't override an option set outside `$VIMRUNTIME`).
