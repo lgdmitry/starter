@@ -325,3 +325,32 @@ describe("query", function()
     eq("sqlcmd не запустился (ENOENT)", err)
   end)
 end)
+
+describe("async", function()
+  it("query внутри не ждёт, а продолжается из callback", function()
+    local sql = t.fresh()
+    sql.auth_args = function()
+      return {}, {}
+    end
+    local system, executable, on_exit = vim.system, vim.fn.executable, nil
+    vim.fn.executable = function()
+      return 1
+    end
+    vim.system = function(_, _, cb)
+      on_exit = cb
+      return {}
+    end
+    local got
+    local ok, err = pcall(sql.async, function()
+      got = sql.query({ name = "c", url = "" }, "d", "select 1")
+    end)
+    vim.system, vim.fn.executable = system, executable
+    assert(ok, err)
+    eq(nil, got, "ещё ждёт")
+    on_exit({ code = 0, stdout = "x\n", stderr = "" })
+    vim.wait(100, function()
+      return got ~= nil
+    end)
+    eq({ "x" }, got)
+  end)
+end)

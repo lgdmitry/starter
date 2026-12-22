@@ -229,11 +229,14 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
 - `plugins-local/mssql/lua/mssql/complete.lua` — sets `b:db` in ordinary `.sql` files (on the
   first change in insert mode — `TextChangedI`, not `InsertEnter`: insert mode
   is often entered by accident, and that alone shouldn't hit the server — by
-  the `mssql.target` rules, never prompting; the price is a one-time stall on
-  the first typed character), so that
+  the `mssql.target` rules, never prompting), so that
   vim-dadbod-completion completes tables and columns by alias there too —
-  without `b:db` it completes nothing from the database. Persistent queries get
-  `b:db` here as well (from their `-- sqlquery:` line), not on `BufReadPost`:
+  without `b:db` it completes nothing from the database. The server is asked
+  asynchronously (`mssql.conn.async`: `query` yields inside it), so typing
+  doesn't wait — what is left is the plugin's own first table query, once per
+  buffer. `b:db` is set only once the server has answered; a silent one is
+  retried no sooner than a minute later, without a notification. Persistent
+  queries get `b:db` here as well (from their `-- sqlquery:` line), not on `BufReadPost`:
   with `b:db` set, vim-dadbod-completion queries the server on `FileType`, and
   a query restored from the session would hit it at startup — before
   `config.sqldbs` has read the passwords, so `sqlcmd` asked for one.

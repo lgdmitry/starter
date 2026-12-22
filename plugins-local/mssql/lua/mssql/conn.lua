@@ -419,7 +419,27 @@ local function first_error(text)
   end
 end
 
----Разовый запрос одной колонки через sqlcmd, синхронно (ответ короткий и быстрый).
+---Корутины M.async: внутри них M.query не стоит в ожидании, а отдаёт управление.
+local async = setmetatable({}, { __mode = "k" })
+
+local function resume(co, ...)
+  local ok, err = coroutine.resume(co, ...)
+  if not ok then
+    error(debug.traceback(co, tostring(err)), 0)
+  end
+end
+
+---Выполнить fn так, чтобы запросы внутри неё не подвешивали nvim: M.query отдаёт
+---управление и продолжает fn в основном цикле, когда придёт ответ. fn сама проверяет,
+---что после ответа её результат ещё нужен.
+function M.async(fn)
+  local co = coroutine.create(fn)
+  async[co] = true
+  resume(co)
+end
+
+---Разовый запрос одной колонки через sqlcmd (ответ короткий и быстрый): синхронный, а
+---внутри M.async — без подвисания.
 ---@return string[] rows
 ---@return string? err запрос не выполнен; пустой rows без err — сервер ответил «ничего нет»
 function M.query(conn, database, sql)
@@ -436,12 +456,24 @@ function M.query(conn, database, sql)
   -- если сервера нет на месте
   vim.list_extend(cmd, M.args({ query = "SET NOCOUNT ON; " .. sql }))
   vim.list_extend(cmd, { "-l", "10", "-h-1", "-W" })
+  local co = coroutine.running()
+  local yields = co and async[co]
   local ok, res = pcall(function()
-    return vim.system(cmd, { env = env }):wait()
+    if not yields then
+      return vim.system(cmd, { env = env }):wait()
+    end
+    vim.system(cmd, { env = env }, function(out)
+      vim.schedule(function()
+        resume(co, out)
+      end)
+    end)
   end)
   if not ok then
     local code = tostring(res):match("%f[%w]E%u+")
     return {}, "sqlcmd не запустился" .. (code and (" (" .. code .. ")") or "")
+  end
+  if yields then
+    res = coroutine.yield()
   end
   if res.code ~= 0 then
     local text = M.output_to_utf8((res.stdout or "") .. (res.stderr or ""))
