@@ -465,3 +465,21 @@ describe("логин без пароля", function()
     eq(nil, why)
   end)
 end)
+
+describe("output_to_utf8: повреждённый utf-8", function()
+  local sql = t.fresh()
+  local function cp(s)
+    return vim.iconv(s, "utf-8", "cp1251")
+  end
+  it("один битый байт не портит всю кириллицу", function()
+    eq("Привет\239\191\189 мир\nда\n", sql.output_to_utf8("Привет\255 мир\nда\n"))
+  end)
+  it("украинский cp1251 со строкой из одного «Ні»", function()
+    local text = "Привіт, як справи\nНі\n"
+    eq(text, sql.output_to_utf8(cp(text)))
+  end)
+  it("stdout в utf-8 вместе со stderr в cp1251", function()
+    local out = "Привет, это ответ сервера\n"
+    eq(out .. "Ошибка входа\n", sql.output_to_utf8(out .. cp("Ошибка входа\n")))
+  end)
+end)

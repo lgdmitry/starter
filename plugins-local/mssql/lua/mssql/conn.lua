@@ -105,39 +105,90 @@ function M.strip_bom(line)
   return line
 end
 
+---Длина правильной UTF-8 последовательности с байта i; nil — байт из неё выбивается.
+local function utf8_len(s, i)
+  local c = s:byte(i)
+  local len
+  if c < 0x80 then
+    return 1
+  elseif c >= 0xC2 and c <= 0xDF then
+    len = 2
+  elseif c >= 0xE0 and c <= 0xEF then
+    len = 3
+  elseif c >= 0xF0 and c <= 0xF4 then
+    len = 4
+  else
+    return nil
+  end
+  for j = 1, len - 1 do
+    local cc = s:byte(i + j)
+    if not cc or cc < 0x80 or cc > 0xBF then
+      return nil
+    end
+  end
+  return len
+end
+
 ---Строгая проверка UTF-8: отличает utf-8 от cp1251 — и в выводе sqlcmd, и в файле,
 ---который выкладывают (mssql.deploy).
 function M.is_utf8(s)
   local i, n = 1, #s
   while i <= n do
-    local c = s:byte(i)
-    local len
-    if c < 0x80 then
-      len = 1
-    elseif c >= 0xC2 and c <= 0xDF then
-      len = 2
-    elseif c >= 0xE0 and c <= 0xEF then
-      len = 3
-    elseif c >= 0xF0 and c <= 0xF4 then
-      len = 4
-    else
+    local len = utf8_len(s, i)
+    if not len then
       return false
-    end
-    for j = 1, len - 1 do
-      local cc = s:byte(i + j)
-      if not cc or cc < 0x80 or cc > 0xBF then
-        return false
-      end
     end
     i = i + len
   end
   return true
 end
 
+---@return integer good правильные многобайтовые последовательности
+---@return integer bad выбившиеся байты
+---@return string fixed текст с U+FFFD на их месте
+local function scan_utf8(s)
+  local out, good, bad, i = {}, 0, 0, 1
+  while i <= #s do
+    local len = utf8_len(s, i)
+    if len then
+      good = good + (len > 1 and 1 or 0)
+      out[#out + 1] = s:sub(i, i + len - 1)
+    else
+      bad = bad + 1
+      out[#out + 1] = "\239\191\189" -- U+FFFD
+    end
+    i = i + (len or 1)
+  end
+  return good, bad, table.concat(out)
+end
+
+local function from_cp1251(text)
+  return (vim.fn.iconv(text, "cp1251", "utf-8"))
+end
+
 ---Вывод sqlcmd. С -f i:65001 он в utf-8, но когда процессу не досталось консоли — а из
 ---nvim не достаётся — sqlcmd игнорирует флаг и пишет в ANSI-кодировке. Смотрим байты.
+---Один битый байт не должен превращать всю кириллицу ответа в кашу, поэтому сначала
+---решаем по тексту целиком, что это: повреждённый utf-8 или cp1251. Сразу по строкам
+---нельзя: в cp1251 «Ні» — это байты CD B3, они же правильная пара utf-8.
 function M.output_to_utf8(text)
-  return M.is_utf8(text) and text or vim.fn.iconv(text, "cp1251", "utf-8")
+  if M.is_utf8(text) then
+    return text
+  end
+  local good, bad = scan_utf8(text)
+  if good <= bad then
+    return from_cp1251(text)
+  end
+  return (
+    text:gsub("[^\n]+", function(line)
+      local g, b, fixed = scan_utf8(line)
+      -- stderr бывает в другой кодировке, чем stdout
+      if b >= 2 and b > g then
+        return from_cp1251(line)
+      end
+      return fixed
+    end)
+  )
 end
 
 ---Подключения: g:dbs (config.sqldbs) и DB_UI_* из .env рядом с файлом — те же, что

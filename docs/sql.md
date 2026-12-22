@@ -350,7 +350,10 @@ and the output it reads back are ANSI — Cyrillic breaks in the *result*, not
 just in the query. `sqlcmd`'s own output codepage is not worth relying on
 either (`-f i:65001` vs `-f 65001` vs a BOM all behave differently, and it
 seems to mirror whatever encoding it detected in the input file); detect the
-bytes instead, which is what `mssql.conn.output_to_utf8` does.
+bytes instead, which is what `mssql.conn.output_to_utf8` does. It decides for
+the whole text first — damaged UTF-8 (mostly valid sequences) or cp1251 — so one
+broken byte costs one U+FFFD and not all the Cyrillic; only inside damaged UTF-8
+does a line go as cp1251 (stderr may use another code page).
 
 The answer window (`:SqlRun`, `<leader>dx`) truncates columns at 255 chars
 (`mssql.query.column_width`, `sqlcmd -y/-Y`).
