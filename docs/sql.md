@@ -87,10 +87,12 @@ knows nothing about dadbod, `sqlcmd` or connections, and has its own specs in
   a leading `--` comment, else the first object after
   `from`/`join`/`exec`/`update`/`into`) — `conn@db~Orders.sql`, so it can be
   told apart in `:SqlQueryFile <Tab>`; `:SqlConn` keeps the label.
-  Auto-named persistent files (`conn@db`, `conn@db~N`, `conn@db~label[~N]`)
-  last only for the day:
-  `setup()` removes those not modified since the start of today (open ones
-  excepted); files named by hand stay until removed.
+  Auto-named persistent files (`conn@db`, `conn@db~N`, `conn@db~label[~N]`,
+  where `conn` is an existing connection — `otchet@buh` is a hand-given name)
+  last only for the day: after startup (`VimEnter`, so that the session is
+  restored first) those not modified since the start of today are removed.
+  Open ones — loaded or merely listed, as a session's `badd` leaves them — are
+  kept; files named by hand stay until removed.
   A query buffer carries `b:sqlctx`, so a query opened from it inherits its
   connection instead of the rules.
   `:SqlRun` (`<leader>dx`, or `<F5>` in any mode, insert included — it

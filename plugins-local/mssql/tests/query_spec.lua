@@ -295,24 +295,94 @@ describe("постоянный запрос", function()
       eq("<Cmd>SqlDeploy<CR>", vim.fn.maparg("<F5>", mode), "файл, " .. mode)
     end
   end)
+  ---Файлы запросов names в q.dir; все, кроме fresh, — позавчерашние.
+  local function queries(q, names, fresh)
+    vim.fn.mkdir(q.dir, "p")
+    local old = os.time() - 86400 * 2
+    for _, name in ipairs(names) do
+      local path = q.dir .. "/" .. name .. ".sql"
+      vim.fn.writefile({ "-- sqlquery: dgsql_dev/datagroup" }, path)
+      if name ~= fresh then
+        vim.uv.fs_utime(path, old, old)
+      end
+    end
+  end
+
   it(
     "prune: вчерашние автоматические стираются, сегодняшние, названные и открытые — нет",
     function()
       local q = setup()
-      vim.fn.mkdir(q.dir, "p")
-      local yesterday = os.time() - 86400 * 2
-      for _, name in ipairs({ "a@b", "a@b~2", "a@b~3", "a@b~Orders~2", "my", "c@d" }) do
-        local path = q.dir .. "/" .. name .. ".sql"
-        vim.fn.writefile({ "-- sqlquery: a/b" }, path)
-        if name ~= "c@d" then
-          vim.uv.fs_utime(path, yesterday, yesterday)
-        end
-      end
-      vim.cmd("silent edit " .. vim.fn.fnameescape(q.dir .. "/a@b~3.sql"))
+      queries(q, {
+        "dgsql_dev@datagroup",
+        "dgsql_dev@datagroup~2",
+        "dgsql_dev@datagroup~3",
+        "DGSQL_DEV@datagroup~Orders~2",
+        "my",
+        "otchet@buh",
+        "crocus_dev@Crocus",
+      }, "crocus_dev@Crocus")
+      vim.cmd("silent edit " .. vim.fn.fnameescape(q.dir .. "/dgsql_dev@datagroup~3.sql"))
       q.prune()
-      eq({ "a@b~3", "c@d", "my" }, q.names())
+      eq({ "crocus_dev@Crocus", "dgsql_dev@datagroup~3", "my", "otchet@buh" }, q.names())
     end
   )
+  it("prune: листнутый, но не загруженный (badd из сессии) — открыт", function()
+    local q = setup()
+    queries(q, { "dgsql_dev@datagroup", "dgsql_dev@datagroup~2" })
+    local listed = q.dir .. "/dgsql_dev@datagroup.sql"
+    vim.cmd("badd " .. vim.fn.fnameescape(listed))
+    eq(0, vim.fn.bufloaded(listed))
+    -- закрытый: ни листнутый, ни загруженный
+    local closed = q.dir .. "/dgsql_dev@datagroup~2.sql"
+    vim.cmd("badd " .. vim.fn.fnameescape(closed))
+    vim.cmd("bdelete " .. vim.fn.bufnr(vim.fn.fnamemodify(closed, ":t")))
+    q.prune()
+    eq({ "dgsql_dev@datagroup" }, q.names())
+  end)
+  it(
+    "prune: подключения читаются один раз и только ради кандидата",
+    function()
+      local q = setup()
+      local sql = require("mssql.conn")
+      local list, calls = sql.connections, 0
+      sql.connections = function(...)
+        calls = calls + 1
+        return list(...)
+      end
+      queries(q, { "my", "dgsql_dev@datagroup" }, "dgsql_dev@datagroup")
+      q.prune()
+      eq(0, calls, "без кандидатов")
+      queries(q, { "dgsql_dev@datagroup~2", "dgsql_dev@datagroup~3", "otchet@buh" })
+      q.prune()
+      eq(1, calls)
+    end
+  )
+  it("setup: чистка только после VimEnter", function()
+    local q = setup()
+    queries(q, { "dgsql_dev@datagroup" })
+    q.setup()
+    eq({ "dgsql_dev@datagroup" }, q.names(), "в самом setup")
+    if vim.v.vim_did_enter == 0 then
+      vim.wait(50, function()
+        return false
+      end)
+      eq({ "dgsql_dev@datagroup" }, q.names(), "до VimEnter")
+      vim.api.nvim_exec_autocmds("VimEnter", {})
+      eq({ "dgsql_dev@datagroup" }, q.names(), "в самом VimEnter — сессия ещё грузится")
+    end
+    vim.wait(200, function()
+      return #q.names() == 0
+    end)
+    eq({}, q.names())
+  end)
+  it("q — названный руками с @ не переименовывается", function()
+    local q = setup()
+    q.open_file({ args = "otchet@buh", bang = false })
+    vim.cmd("stopinsert")
+    vim.api.nvim_buf_set_lines(0, 1, -1, false, { "select * from Orders" })
+    vim.fn.maparg("q", "n", false, true).callback()
+    eq({ "otchet@buh" }, q.names())
+  end)
 end)
 
 describe("файл из окна ответа", function()

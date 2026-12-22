@@ -85,11 +85,20 @@ function M.is_query_file(path)
   return path:sub(1, #dir) == dir and path:match("%.sql$") ~= nil
 end
 
+---Часть до `@` в имени, похожем на автоматическое (`conn@db`, `conn@db~…`); nil — не похоже.
+---@return string?
+local function auto_prefix(name)
+  return name:match("^([^@]+)@[^@~]+$") or name:match("^([^@]+)@[^@~]+~[^@]+$")
+end
+
 ---Имя файла, заведённого самим <leader>dt: `conn@db`, с `~N` при совпадении, а после q —
 ---`conn@db~метка` (см. M.slug). Только такие :SqlConn и q переименовывают, а prune
----стирает — названные руками (:SqlQueryFile имя) остаются как есть.
-local function is_auto(name)
-  return name:match("^[^@]+@[^@~]+$") ~= nil or name:match("^[^@]+@[^@~]+~[^@]+$") ~= nil
+---стирает — названные руками (:SqlQueryFile имя) остаются как есть. Одной `@` для этого
+---мало: `otchet@buh` назвали руками, поэтому перед ней должно стоять подключение.
+---@param list table[]? подключения, если уже прочитаны
+local function is_auto(name, list)
+  local prefix = auto_prefix(name)
+  return prefix ~= nil and sql.by_name(list or sql.connections(""), prefix) ~= nil
 end
 
 ---Метка из имени автоматического файла: `conn@db~orders~2` → orders, у `conn@db~2` — нет.
@@ -179,30 +188,6 @@ function M.names(arglead)
   return out
 end
 
----Стереть автоматические запросы (`conn@db`, `conn@db~N`), не менявшиеся с прошлых
----суток. <leader>dt заводит новый файл на каждый запрос, и они копились сотнями, хотя
----нужны только сегодня. Файлом, а не временным буфером, они остаются ради того, чтобы
----случайно закрытый запрос можно было открыть снова (:SqlQueryFile <Tab>), — на
----следующий день это уже не нужно. Названные руками (:SqlQueryFile имя) живут, пока
----их не удалят: имя им давали, чтобы сохранить. Граница — начало сегодняшнего дня, а не
----24 часа: вчерашний вечерний запрос утром так же не нужен.
----@param now? integer для тестов
-function M.prune(now)
-  local today = os.date("*t", now)
-  local since = os.time({ year = today.year, month = today.month, day = today.day, hour = 0 })
-  for _, path in ipairs(vim.fn.glob(M.dir .. "/*.sql", false, true)) do
-    local stat = vim.uv.fs_stat(path)
-    if
-      is_auto(vim.fn.fnamemodify(path, ":t:r"))
-      and stat
-      and stat.mtime.sec < since
-      and vim.fn.bufloaded(path) == 0
-    then
-      os.remove(path)
-    end
-  end
-end
-
 ---Буфер с таким именем. Не bufnr(): тот понимает имя как шаблон, а в путях и именах
 ---подключений бывают его спецсимволы.
 local function buf_by_name(name)
@@ -212,6 +197,56 @@ local function buf_by_name(name)
       return buf
     end
   end
+end
+
+---Стереть автоматические запросы (`conn@db`, `conn@db~N`), не менявшиеся с прошлых
+---суток. <leader>dt заводит новый файл на каждый запрос, и они копились сотнями, хотя
+---нужны только сегодня. Файлом, а не временным буфером, они остаются ради того, чтобы
+---случайно закрытый запрос можно было открыть снова (:SqlQueryFile <Tab>), — на
+---следующий день это уже не нужно. Названные руками (:SqlQueryFile имя) живут, пока
+---их не удалят: имя им давали, чтобы сохранить. Граница — начало сегодняшнего дня, а не
+---24 часа: вчерашний вечерний запрос утром так же не нужен. Открытые не трогаем, и
+---листнутый незагруженный тоже открыт: сессия добавляет файлы через badd.
+---@param now? integer для тестов
+function M.prune(now)
+  local today = os.date("*t", now)
+  local since = os.time({ year = today.year, month = today.month, day = today.day, hour = 0 })
+  -- подключения читаем только ради кандидата и один раз: это загрузка dadbod и поиск
+  -- .env, а prune идёт на старте nvim
+  local list
+  for _, path in ipairs(vim.fn.glob(M.dir .. "/*.sql", false, true)) do
+    local stat = vim.uv.fs_stat(path)
+    local name = vim.fn.fnamemodify(path, ":t:r")
+    -- сначала дешёвое: поиск буфера — перебор всех открытых, а файлов в каталоге сотни
+    if stat and stat.mtime.sec < since and auto_prefix(name) then
+      local buf = buf_by_name(path)
+      if not (buf and (vim.api.nvim_buf_is_loaded(buf) or vim.bo[buf].buflisted)) then
+        list = list or sql.connections("")
+        if is_auto(name, list) then
+          os.remove(path)
+        end
+      end
+    end
+  end
+end
+
+---prune после старта: сессия восстанавливается на VimEnter (lua/config/session.lua), и
+---до этого открытые вчера запросы ещё не в буферах — стёрлись бы из-под неё.
+---vim.schedule — чтобы пропустить вперёд все обработчики VimEnter.
+local function prune_after_startup()
+  local function later()
+    vim.schedule(function()
+      M.prune()
+    end)
+  end
+  if vim.v.vim_did_enter == 1 then
+    return later()
+  end
+  vim.api.nvim_create_autocmd("VimEnter", {
+    group = vim.api.nvim_create_augroup("sqlquery_prune", { clear = true }),
+    once = true,
+    callback = later,
+  })
 end
 
 ---Записать постоянный запрос под путём new (тот же — просто сохранить), старый файл стереть.
@@ -1099,7 +1134,7 @@ local function run_selection(command, bang)
 end
 
 function M.setup()
-  M.prune()
+  prune_after_startup()
   -- Глобально: <leader>dt должен заводить запрос откуда угодно, а не только из уже
   -- открытого .sql — иначе до базы приходится идти через :DBUI.
   local function map(mode, lhs, rhs, desc)
