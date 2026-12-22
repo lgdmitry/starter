@@ -125,6 +125,14 @@ else select * from usEnumTypeValues t
   order by iif(tvID = %s, 1, 0) desc, tvID asc;');
 ]==]
 
+-- Первые строки таблицы или вьюхи. Как и в ENUM, select спрятан в exec: в базе, где таблицы
+-- нет, пакет не скомпилировался бы и проверка не выполнилась бы вовсе — вместо
+-- '#NOTFOUND#' приехала бы ошибка, и lookup не пошёл бы в следующую базу.
+local ROWS = [==[
+set nocount on;
+if object_id(N'%s') is null select '#NOTFOUND#';
+else exec(N'select top %d * from %s;');]==]
+
 -- Где встречается текст: в коде процедур/функций/вьюх/триггеров всех баз файла сразу,
 -- одним union all — в отличие от lookup, который останавливается на первой базе, где
 -- нашлось: использования ищут как раз во всех. collate нужен из-за union: у баз бывают
@@ -387,7 +395,7 @@ function M.rows(opts)
       file = file,
       title = object .. " (" .. limit .. ")",
       opts = {
-        query = ("set nocount on; select top %d * from %s;"):format(limit, object),
+        query = ROWS:format((object:gsub("'", "''")), limit, (object:gsub("'", "''"))),
         width = 8000,
         trunc = 30,
       },
