@@ -36,7 +36,10 @@ require("lazy").setup({
   -- конца — Lua собирает, а установщик LuaRocks (install.bat) запустить не может.
   rocks = { enabled = true, hererocks = false },
   checker = {
-    enabled = true, -- check for plugin updates periodically
+    -- На Windows выключено: при каждом старте checker запускает git по разу-два на
+    -- плагин (58 процессов), а запуск процесса здесь держит главный цикл 20–35 мс —
+    -- почти две секунды после открытия nvim подтормаживал. Обновления — :Lazy check.
+    enabled = vim.fn.has("win32") == 0, -- check for plugin updates periodically
     notify = false, -- notify on update
   }, -- automatically check for plugin updates
   performance = {
