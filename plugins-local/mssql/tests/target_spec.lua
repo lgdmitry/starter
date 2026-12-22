@@ -243,6 +243,35 @@ describe("цель первой строкой", function()
     eq({ conn = "dgsql_dev", db = "ics_ua97" }, target.pinned(path))
     vim.cmd("silent bwipeout!")
   end)
+  -- два буфера на один путь nvim на Windows создать не даёт — подставляем список
+  it("незагруженный буфер того же пути поиск не обрывает", function()
+    local target = setup()
+    local path = PLAIN .. "/misc/y.sql"
+    local api = vim.api
+    local saved = {}
+    local function fake(name, fn)
+      saved[name], api[name] = api[name], fn
+    end
+    fake("nvim_list_bufs", function()
+      return { 901, 902 }
+    end)
+    fake("nvim_buf_get_name", function()
+      return path
+    end)
+    fake("nvim_buf_is_loaded", function(buf)
+      return buf == 902
+    end)
+    fake("nvim_buf_get_lines", function(buf)
+      assert(buf == 902, "читают незагруженный буфер")
+      return { "-- sqlquery: dgsql_dev/ics_ua97" }
+    end)
+    local ok, got = pcall(target.pinned, path)
+    for name, fn in pairs(saved) do
+      api[name] = fn
+    end
+    t.truthy(ok, tostring(got))
+    eq({ conn = "dgsql_dev", db = "ics_ua97" }, got)
+  end)
   it("на другие серверы не уезжает", function()
     local target = setup()
     eq({}, target.other_servers(ROOT .. "/icsMaster/pinned.sql", conn("dgsql_dev"), { "icsMaster" }, CONNS))

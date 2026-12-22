@@ -130,13 +130,10 @@ M.HEADER = "^%-%-%s*sqlquery:%s*([^/%s]+)/(%S+)"
 
 ---Первая строка файла: из открытого буфера, если он есть, — строку могли вписать
 ---(или поменять через <leader>ds) и ещё не сохранить, а K и статус смотрят сразу.
----Буфер ищем перебором, а не bufnr(): тот матчит имя как шаблон.
 local function first_line(file)
-  local want = vim.fs.normalize(file):lower()
-  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_loaded(buf) and vim.fs.normalize(vim.api.nvim_buf_get_name(buf)):lower() == want then
-      return vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
-    end
+  local buf = sql.find_buf(file, { loaded = true })
+  if buf then
+    return vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
   end
   return sql.read_file(file):match("^[^\r\n]*")
 end

@@ -113,6 +113,24 @@ function M.read_file(path)
   return from_utf16(text)
 end
 
+---Буфер файла по пути. Не bufnr(): тот понимает имя как шаблон, а в путях и именах
+---подключений бывают его спецсимволы, и на коротком пути он нашёл бы не тот буфер.
+---loaded — только загруженный: незагруженный с тем же путём поиск не обрывает.
+---@param opts? { loaded: boolean? }
+---@return integer?
+function M.find_buf(path, opts)
+  local want = vim.fs.normalize(path):lower()
+  local loaded = opts and opts.loaded
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if
+      (not loaded or vim.api.nvim_buf_is_loaded(buf))
+      and vim.fs.normalize(vim.api.nvim_buf_get_name(buf)):lower() == want
+    then
+      return buf
+    end
+  end
+end
+
 ---Строка без BOM в начале — без всех, сколько их есть: nvim снимает у файла только
 ---первый, второй остаётся в буфере текстом, а у прочитанного с диска на месте оба. Бывают
 ---они и ниже первой строки: у склеенных файлов — в середине.

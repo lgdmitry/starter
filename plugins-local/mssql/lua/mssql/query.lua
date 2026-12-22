@@ -193,17 +193,6 @@ function M.names(arglead)
   return out
 end
 
----Буфер с таким именем. Не bufnr(): тот понимает имя как шаблон, а в путях и именах
----подключений бывают его спецсимволы.
-local function buf_by_name(name)
-  name = vim.fs.normalize(name):lower()
-  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.fs.normalize(vim.api.nvim_buf_get_name(buf)):lower() == name then
-      return buf
-    end
-  end
-end
-
 ---Имена файлов (без пути, в нижнем регистре), открытых не в этом nvim: в сохранённых
 ---сессиях — там они строками `badd` — и в других запущенных nvim — у открытого там файла
 ---есть swap.
@@ -259,7 +248,7 @@ function M.prune(now)
     local name = vim.fn.fnamemodify(path, ":t:r")
     -- сначала дешёвое: поиск буфера — перебор всех открытых, а файлов в каталоге сотни
     if stat and stat.mtime.sec < since and auto_prefix(name) then
-      local buf = buf_by_name(path)
+      local buf = sql.find_buf(path)
       if not (buf and (vim.api.nvim_buf_is_loaded(buf) or vim.bo[buf].buflisted)) then
         elsewhere = elsewhere or open_elsewhere()
         if not elsewhere[vim.fn.tolower(vim.fs.basename(path))] then
@@ -308,7 +297,7 @@ local function move(buf, new)
     os.remove(old)
     -- :file оставляет незалистованный буфер со старым именем (keepalt не помогает),
     -- и в него вёл бы # — в файл, которого уже нет
-    local stale = buf_by_name(old)
+    local stale = sql.find_buf(old)
     if stale and stale ~= buf then
       pcall(vim.api.nvim_buf_delete, stale, { force = true })
     end
@@ -494,7 +483,7 @@ local function open_path(path)
   -- закрытый (bdelete) запрос живёт дальше незалистованным со старым номером, и :edit
   -- вернул бы его — а bufferline сортирует по номеру, и вкладка встала бы левее
   -- текущего файла, хотя каждый новый встаёт справа. Стираем, чтобы номер был новый.
-  local old = buf_by_name(path)
+  local old = sql.find_buf(path)
   if old and not vim.bo[old].buflisted and not vim.bo[old].modified and vim.fn.bufwinid(old) == -1 then
     pcall(vim.api.nvim_buf_delete, old, { force = true })
   end
@@ -1008,7 +997,7 @@ end
 ---появляется в списке буферов.
 local function show_export(path, origin)
   local left = sqlwin.has_left(origin)
-  local buf = buf_by_name(path)
+  local buf = sql.find_buf(path)
   if buf and vim.api.nvim_buf_is_loaded(buf) then
     -- checktime не замечает файл, переписанный в тот же момент с тем же размером, а
     -- :edit! перечитывает всегда. С несохранёнными правками — checktime: он спросит,

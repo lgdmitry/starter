@@ -351,22 +351,10 @@ local function sections_refusal(line)
   ) .. "выложить всё в одно место — :SqlDeploy! или :SqlDeploy <подключение>"
 end
 
----Загруженный буфер этого файла. Ищем перебором, а не через bufnr(): тот матчит имя
----как шаблон и на коротком пути найдёт не тот буфер.
----@return integer?
-local function loaded_buffer(file)
-  local want = vim.fs.normalize(file):lower()
-  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_loaded(buf) and vim.fs.normalize(vim.api.nvim_buf_get_name(buf)):lower() == want then
-      return buf
-    end
-  end
-end
-
 ---Строки файла для поиска секций: из буфера, если он открыт (несохранённые правки тоже
 ---уедут — выкладка их сохраняет), иначе с диска.
 local function current_lines(file)
-  local buf = loaded_buffer(file)
+  local buf = sql.find_buf(file, { loaded = true })
   if buf then
     return vim.api.nvim_buf_get_lines(buf, 0, -1, false)
   end
@@ -377,7 +365,7 @@ end
 ---этого выложилась бы прошлая версия — молча и незаметно.
 ---@return string? errmsg
 local function save_if_modified(file)
-  local buf = loaded_buffer(file)
+  local buf = sql.find_buf(file, { loaded = true })
   if buf and vim.bo[buf].modified then
     local ok, err = pcall(vim.api.nvim_buf_call, buf, function()
       vim.cmd.write()
@@ -649,7 +637,7 @@ end
 ---Буфер с файлом изменён и не сохранён: сохранять его при выкладке коммита нельзя —
 ---выложилось бы не то, что записано в коммите.
 local function modified_buffer(file)
-  local buf = loaded_buffer(file)
+  local buf = sql.find_buf(file, { loaded = true })
   return buf ~= nil and vim.bo[buf].modified
 end
 
