@@ -747,6 +747,40 @@ local function resolve_sections(sections, file, default)
   return true
 end
 
+---Готовые части запроса: что и на какой сервер уйдёт — для :SqlRun, :SqlExport и
+---выгрузки пачкой это решается здесь. Заголовки ниже первой строки — по части на секцию,
+---иначе (и с bang: заголовки не в счёт) весь текст идёт в одно выбранное место.
+---req.pick(bang, cb(conn, database, file)) спрашивает, куда идти; req.file — файл, по
+---которому ищут подключения секций; req.fail — подключение секции не нашлось.
+---@param req { all: string[], line1: integer, line2: integer, text: string[]?, bang: boolean?, file: string, pick: function, fail: function? }
+---@param cb fun(parts: { conn: table, db: string, lines: string[] }[], file: string, sectioned: boolean)
+local function resolve_parts(req, cb)
+  local sections = M.sections(req.all, req.line1, req.line2, req.text)
+  local split, bare = split_state(sections)
+  if split and not req.bang then
+    local function go(default)
+      if resolve_sections(sections, req.file, default) then
+        return cb(sections, req.file, true)
+      end
+      if req.fail then
+        req.fail()
+      end
+    end
+    if not bare then
+      return go()
+    end
+    -- текст до первого заголовка (в файле без заголовка в первой строке) — туда же,
+    -- куда пошёл бы весь файл
+    return req.pick(false, function(conn, database)
+      go({ conn = conn, db = database })
+    end)
+  end
+  req.pick(req.bang, function(conn, database, file)
+    local lines = vim.list_slice(req.text or req.all, req.line1, req.line2)
+    cb({ { conn = conn, db = database, lines = lines } }, file or req.file, false)
+  end)
+end
+
 ---Ответы секций одним текстом — каждый под своим заголовком, чтобы было видно, откуда.
 ---@param parts { conn: table, db: string, text: string }[]
 local function join_answers(parts)
@@ -822,31 +856,18 @@ function M.run(opts)
     return notify("нечего выполнять", vim.log.levels.WARN)
   end
 
-  local sections = M.sections(all, line1, line2, text)
-  local split, bare = split_state(sections)
-  if split and not opts.bang then
-    local file = source_file()
-    local function go(default)
-      if resolve_sections(sections, file, default) then
-        run_sections(sections, file)
-      end
+  local req = { all = all, line1 = line1, line2 = line2, text = text, bang = opts.bang }
+  req.file, req.pick = source_file(), pick
+  resolve_parts(req, function(parts, file, sectioned)
+    if sectioned then
+      return run_sections(parts, file)
     end
-    if not bare then
-      return go()
-    end
-    -- текст до первого заголовка (в файле без заголовка в первой строке) — туда же,
-    -- куда пошёл бы весь файл
-    return pick(false, function(conn, database)
-      go({ conn = conn, db = database })
-    end)
-  end
-
-  pick(opts.bang, function(conn, database, file)
+    local conn, database = parts[1].conn, parts[1].db
     local origin = sqlwin.origin()
     sql.run({
       conn = conn,
       db = database,
-      lines = lines,
+      lines = parts[1].lines,
       opts = { width = 8000, trunc = M.column_width },
       -- не разовое уведомление, а живущее до ответа: запрос может думать десятки
       -- секунд, и всё это время единственный признак работы — эта крутилка
@@ -1071,32 +1092,15 @@ function M.export(opts)
   if vim.trim(table.concat(lines, "\n")) == "" then
     return notify("нечего выполнять", vim.log.levels.WARN)
   end
-  local sections = M.sections(all, line1, line2, text)
-  local split, bare = split_state(sections)
   local function run(path)
-    local function write(parts, file)
+    local req = { all = all, line1 = line1, line2 = line2, text = text, bang = opts.bang }
+    req.file, req.pick = source_file(), pick
+    resolve_parts(req, function(parts, file)
       export_to(parts, path, file, function(ok, origin)
         if ok then
           show_export(path, origin)
         end
       end)
-    end
-    if split and not opts.bang then
-      local file = source_file()
-      local function go(default)
-        if resolve_sections(sections, file, default) then
-          write(sections, file)
-        end
-      end
-      if not bare then
-        return go()
-      end
-      return pick(false, function(conn, database)
-        go({ conn = conn, db = database })
-      end)
-    end
-    pick(opts.bang, function(conn, database, file)
-      write({ { conn = conn, db = database, lines = lines } }, file)
     end)
   end
   local arg = vim.trim(opts.args or "")
@@ -1164,8 +1168,9 @@ function M.export_files(files, opts)
     return
   end
 
-  local failed = {}
-  local function step(i, chosen)
+  -- chosen — подключение и база, спрошенные с opts.pick: одни на всю пачку
+  local failed, chosen = {}, nil
+  local function step(i)
     if i > #sqls then
       if #sqls > 1 then
         notify(
@@ -1180,60 +1185,45 @@ function M.export_files(files, opts)
     local lines = file_lines(src)
     if vim.trim(table.concat(lines, "\n")) == "" then
       failed[#failed + 1] = vim.fn.fnamemodify(src, ":t")
-      return step(i + 1, chosen)
+      return step(i + 1)
     end
     ask_path(M.export_path(src), vim.fs.dirname(src), function(path)
       if not path then
-        return step(i + 1, chosen)
+        return step(i + 1)
       end
       local function fail()
         failed[#failed + 1] = vim.fn.fnamemodify(src, ":t")
-        step(i + 1, chosen)
+        step(i + 1)
       end
-      local function write(parts)
+      local function pick_target(bang, cb)
+        if chosen then
+          return cb(chosen.conn, chosen.db)
+        end
+        target.pick({
+          file = src,
+          bang = bang,
+          prompt = "Выгрузка с:",
+          title = "SqlExport",
+          url_fallback = true,
+        }, function(conn, dbs)
+          if not bang then
+            return cb(conn, dbs[1])
+          end
+          choose_db(conn, dbs, function(db)
+            chosen = { conn = conn, db = db }
+            cb(conn, db)
+          end)
+        end)
+      end
+      -- bang = opts.pick: выбранное руками, как у :SqlRun!, заголовков не слушает
+      local req = { all = lines, line1 = 1, line2 = #lines, bang = opts.pick }
+      req.file, req.pick, req.fail = src, pick_target, fail
+      resolve_parts(req, function(parts)
         export_to(parts, path, src, function(ok)
           if not ok then
             return fail()
           end
-          step(i + 1, chosen)
-        end)
-      end
-      local function run(conn, database)
-        write({ { conn = conn, db = database, lines = lines } })
-      end
-      if chosen then
-        return run(chosen.conn, chosen.db)
-      end
-      -- секции — только когда подключение идёт по правилам: выбранное руками (pick),
-      -- как у :SqlRun!, заголовков не слушает
-      local sections = M.sections(lines, 1, #lines)
-      local split, bare = split_state(sections)
-      split = split and not opts.pick
-      local function go(default)
-        if not resolve_sections(sections, src, default) then
-          return fail()
-        end
-        write(sections)
-      end
-      if split and not bare then
-        return go()
-      end
-      target.pick({
-        file = src,
-        bang = opts.pick,
-        prompt = "Выгрузка с:",
-        title = "SqlExport",
-        url_fallback = true,
-      }, function(conn, dbs)
-        if split then
-          return go({ conn = conn, db = dbs[1] })
-        end
-        if not opts.pick then
-          return run(conn, dbs[1])
-        end
-        choose_db(conn, dbs, function(db)
-          chosen = { conn = conn, db = db }
-          run(conn, db)
+          step(i + 1)
         end)
       end)
     end)

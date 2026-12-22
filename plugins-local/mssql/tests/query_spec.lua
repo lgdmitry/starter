@@ -1752,3 +1752,225 @@ describe("открытие файла выгрузки", function()
     end)
   end)
 end)
+
+describe("части запроса: различия :SqlRun, :SqlExport и пачки", function()
+  local BUF = {
+    "-- sqlquery: dgsql_dev/datagroup",
+    "select 1",
+    "-- sqlquery: dgsql_test/datagroup",
+    "select 2",
+  }
+
+  ---Транспорт, окно и все вопросы пользователю — в один журнал events: по нему видно
+  ---порядок. codes[n] — код возврата n-го запуска.
+  local function stub(codes)
+    local q, log = setup()
+    local sql = require("mssql.conn")
+    local r = { q = q, log = log, runs = {}, shown = {}, events = {}, titles = {} }
+    local function event(e)
+      r.events[#r.events + 1] = e
+    end
+    sql.ensure = function()
+      return true
+    end
+    sql.notify = function(msg, level, title)
+      log.notes[#log.notes + 1] = { msg = msg, level = level }
+      r.titles[#r.titles + 1] = title
+    end
+    sql.run = function(o, cb)
+      r.runs[#r.runs + 1] = o
+      event("run")
+      cb((codes or {})[#r.runs] or 0, "n\n" .. #r.runs .. "\n\n")
+    end
+    local win = require("mssql.win")
+    win.show = function(o)
+      r.shown[#r.shown + 1] = o
+    end
+    local origin = win.origin
+    win.origin = function()
+      event("origin")
+      return origin()
+    end
+    return r
+  end
+
+  ---ui.select и ui.input на время fn; choose(items, opts) — что выбрать (nil — отмена).
+  local function with_ui(r, choose, fn)
+    local select, input = vim.ui.select, vim.ui.input
+    vim.ui.select = function(items, opts, cb)
+      r.events[#r.events + 1] = "select " .. opts.prompt
+      cb(choose(items, opts))
+    end
+    vim.ui.input = function(o, cb)
+      r.events[#r.events + 1] = "input"
+      cb(o.default)
+    end
+    local ok, err = pcall(fn)
+    vim.ui.select, vim.ui.input = select, input
+    assert(ok, type(err) == "table" and err.msg or err)
+  end
+
+  ---Выбор по именам по очереди.
+  local function names(list)
+    local i = 0
+    return function(items, opts)
+      i = i + 1
+      for _, item in ipairs(items) do
+        if (opts.format_item and opts.format_item(item) or item) == list[i] then
+          return item
+        end
+      end
+    end
+  end
+
+  local function cancel() end
+
+  local function fill(lines)
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+  end
+
+  local function out_path()
+    return vim.fs.normalize(vim.fn.tempname()) .. "/p.txt"
+  end
+
+  local function errors(r)
+    return vim.tbl_map(
+      function(n)
+        return n.msg
+      end,
+      vim.tbl_filter(function(n)
+        return n.level == vim.log.levels.ERROR
+      end, r.log.notes)
+    )
+  end
+
+  it(":SqlRun: ошибка секции — сообщение, следующие выполняются", function()
+    local r = stub({ 1 })
+    fill(BUF)
+    r.q.run({ range = 0, bang = false })
+    eq(2, #r.runs)
+    eq({ "sqlcmd вернул 1 (dgsql_dev/datagroup)" }, errors(r))
+    eq("-- sqlquery: dgsql_dev/datagroup\nn\n1\n\n-- sqlquery: dgsql_test/datagroup\nn\n2\n", r.shown[1].text)
+    eq("запрос @ 2 секций", r.shown[1].title)
+    eq(FILE, r.shown[1].ctx.file)
+    eq({ "origin", "run", "run" }, r.events)
+    eq({ width = 8000, trunc = r.q.column_width }, r.runs[1].opts)
+    eq("SqlQuery", r.runs[1].title)
+    eq(
+      "выполняется на dgsql_test/datagroup (2 из 2)… (<leader>dc — отменить)",
+      r.runs[2].progress
+    )
+    eq({ "select 1" }, r.runs[1].lines)
+    vim.cmd("silent edit!")
+  end)
+
+  it(":SqlRun: одна цель — голый ответ под conn/db", function()
+    local r = stub({ 1 })
+    fill({ "select 1" })
+    r.q.run({ range = 0, bang = false })
+    eq("запрос @ dgsql_dev/ics_ua97", r.shown[1].title)
+    eq("n\n1\n\n", r.shown[1].text)
+    eq({ file = FILE, conn = "dgsql_dev", db = "ics_ua97" }, r.shown[1].ctx)
+    eq({ "sqlcmd вернул 1 (dgsql_dev/ics_ua97)" }, errors(r))
+    eq({ "origin", "run" }, r.events)
+    eq({ width = 8000, trunc = r.q.column_width }, r.runs[1].opts)
+    eq("выполняется на dgsql_dev/ics_ua97… (<leader>dc — отменить)", r.runs[1].progress)
+    eq("SqlQuery", r.runs[1].title)
+    vim.cmd("silent edit!")
+  end)
+
+  it(
+    ":SqlRun: от выделения осталась одна секция — всё равно секции",
+    function()
+      local r = stub()
+      fill(BUF)
+      r.q.run({ range = 2, line1 = 4, line2 = 4, bang = false })
+      eq("запрос @ 1 секций", r.shown[1].title)
+      eq("-- sqlquery: dgsql_test/datagroup\nn\n1\n", r.shown[1].text)
+      vim.cmd("silent edit!")
+    end
+  )
+
+  it("отменённый выбор — ничего не выполняется", function()
+    local r = stub()
+    fill(BUF)
+    local out = out_path()
+    with_ui(r, cancel, function()
+      r.q.run({ range = 0, bang = true })
+      r.q.export({ range = 0, args = out, bang = true })
+      r.q.export_files({ FILE, F.ROOT .. "/Crocus/d_PRC.sql" }, { pick = true })
+    end)
+    eq({}, r.runs)
+    eq({}, r.shown)
+    eq(0, vim.fn.filereadable(out))
+    -- пачка на отмене встаёт: у второго файла путь уже не спрашивают
+    eq({ "select Запрос к:", "select Запрос к:", "input", "select Выгрузка с:" }, r.events)
+    vim.cmd("silent edit!")
+  end)
+
+  it(":SqlExport: сначала путь, потом подключение", function()
+    local r = stub({ 1 })
+    fill({ "select 1" })
+    with_ui(r, names({ "crocus_dev", "Crocus" }), function()
+      r.q.export({ range = 0, args = "", bang = true })
+    end)
+    eq({ "input", "select Запрос к:", "select База на crocus_dev:", "origin", "run" }, r.events)
+    eq("выгрузка @ crocus_dev/Crocus", r.shown[1].title)
+    eq("n\n1\n\n", r.shown[1].text)
+    eq(FILE, r.shown[1].ctx.file)
+    eq("SqlExport", r.runs[1].title)
+    eq(r.q.export_opts, r.runs[1].opts)
+    eq("выгрузка с crocus_dev/Crocus… (<leader>dc — отменить)", r.runs[1].progress)
+    vim.cmd("silent edit!")
+  end)
+
+  it(":SqlExport: origin — один, до первого запуска", function()
+    local r = stub()
+    fill(BUF)
+    r.q.export({ range = 0, args = out_path(), bang = false })
+    eq({ "origin", "run", "run" }, r.events)
+    vim.cmd("silent! %bwipeout!")
+  end)
+
+  it(
+    "пачка с pick: спрашивается раз на всю пачку, заголовки не в счёт",
+    function()
+      local r = stub({ 0, 1 })
+      local path = F.ROOT .. "/ics_ua97/many.sql"
+      vim.fn.writefile(BUF, path)
+      with_ui(r, names({ "crocus_dev", "Crocus" }), function()
+        r.q.export_files({ FILE, path }, { pick = true })
+      end)
+      eq({
+        "input",
+        "select Выгрузка с:",
+        "select База на crocus_dev:",
+        "origin",
+        "run",
+        "input",
+        "origin",
+        "run",
+      }, r.events)
+      eq(
+        { "crocus_dev/Crocus", "crocus_dev/Crocus" },
+        vim.tbl_map(function(o)
+          return o.conn.name .. "/" .. o.db
+        end, r.runs)
+      )
+      eq(vim.list_extend({ "SET NOCOUNT ON;" }, BUF), r.runs[2].lines)
+      -- окно ошибки привязано к выгружаемому файлу, а не к тому, откуда звали
+      eq(path, r.shown[1].ctx.file)
+      os.remove(path)
+      os.remove(F.ROOT .. "/ics_ua97/a_PRC.txt")
+    end
+  )
+
+  it("пачка: отмена выбора говорит от имени SqlExport", function()
+    local r = stub()
+    with_ui(r, cancel, function()
+      r.q.export_files({ FILE }, { pick = true })
+    end)
+    eq("отменено", r.log.notes[#r.log.notes].msg)
+    eq("SqlExport", r.titles[#r.titles])
+  end)
+end)
