@@ -9,8 +9,8 @@ local M = {}
 ---Подключений два источника, и сообщение называет оба.
 M.NO_CONNECTIONS = "нет подключений: ни в lua/config/sqldbs.lua, ни DB_UI_* в .env проекта"
 
-function M.notify(msg, level, title)
-  vim.notify(msg, level or vim.log.levels.INFO, { title = title or "SQL" })
+function M.notify(msg, level, title, id)
+  vim.notify(msg, level or vim.log.levels.INFO, { title = title or "SQL", id = id })
 end
 
 ---notify с постоянным заголовком — по одной обёртке на команду.
@@ -68,6 +68,26 @@ function M.progress(msg, title)
     notifier.hide(id)
   end
   return stop, update
+end
+
+---multicursor выполняет клавишу на основном курсоре и повторяет на каждом остальном —
+---это был бы sqlcmd, а то и выкладка, на курсор. Повтор от самого нажатия плагин не
+---даёт отличить, поэтому не выполняется ни один вызов. Смотрим package.loaded, а не
+---require: тянуть плагин сюда ради проверки незачем.
+---@return boolean
+function M.many_cursors(title)
+  local mc = package.loaded["multicursor-nvim"]
+  if not (mc and mc.hasCursors()) then
+    return false
+  end
+  -- id постоянный: повторы заменяют уведомление, а не складываются в стопку
+  M.notify(
+    "несколько курсоров — команда не выполнена, <Esc> оставит один",
+    vim.log.levels.WARN,
+    title,
+    "sql_many_cursors"
+  )
+  return true
 end
 
 ---UTF-16 с BOM — в utf-8: иначе в сырых байтах не найти ни заголовков секций, ни базы.

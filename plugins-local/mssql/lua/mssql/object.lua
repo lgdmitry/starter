@@ -427,11 +427,7 @@ end
 ---:SqlDef — код объекта (процедура/функция/вьюха/триггер), состав таблицы, а на числе —
 ---текст сообщения (K прямо на номере внутри RAISERROR(60003, ...)) или значения enum.
 function M.define(opts)
-  -- При нескольких курсорах multicursor повторяет нажатие K через feedkeys на каждом
-  -- из них — это был бы один sqlcmd на курсор. Смотрим package.loaded, а не require:
-  -- плагин может быть ещё не загружен, а тянуть его сюда ради проверки незачем.
-  local mc = package.loaded["multicursor-nvim"]
-  if mc and mc.hasCursors() then
+  if sql.many_cursors("SqlObject") then
     return
   end
   local name, col = wanted_object(opts.fargs)
@@ -493,6 +489,9 @@ end
 
 ---:SqlRows — первые строки таблицы или вьюхи (:50SqlRows — пятьдесят).
 function M.rows(opts)
+  if sql.many_cursors("SqlObject") then
+    return
+  end
   local name = wanted_object(opts.fargs)
   if not name then
     return notify("не понял, из чего показывать строки", vim.log.levels.ERROR)
@@ -530,6 +529,9 @@ end
 
 ---:SqlEnum — значения того же enum, что и tvID под курсором (как show enum в SQLTools).
 function M.enum(opts)
+  if sql.many_cursors("SqlObject") then
+    return
+  end
   local id = (opts.fargs and opts.fargs[1]) or selected_text() or vim.fn.expand("<cword>")
   if not tostring(id):match("^%-?%d+$") then
     return notify("нужен числовой tvID, а не " .. tostring(id), vim.log.levels.ERROR)
@@ -544,6 +546,9 @@ end
 ---Под курсором берётся само имя без базы и схемы: в коде его пишут и как dbo.x, и как
 ---[x], и просто x. Выделение ищется как есть — это может быть и текст сообщения.
 function M.usages(opts)
+  if sql.many_cursors("SqlObject") then
+    return
+  end
   local text
   if opts.args ~= "" then
     text = opts.args
@@ -610,6 +615,9 @@ end
 ---пикера. Регистр не важен — в репозитории попадается и .SQL.
 ---С ! (:SqlFile!) пикер показывается всегда, даже когда файл ровно один.
 function M.file(opts)
+  if sql.many_cursors("SqlObject") then
+    return
+  end
   local name = wanted_object(opts.fargs)
   if not name then
     return notify("не понял, какой файл искать", vim.log.levels.ERROR)

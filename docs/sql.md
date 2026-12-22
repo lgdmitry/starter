@@ -336,9 +336,11 @@ logins lock the account.
 
 ## Gotchas
 
-`multicursor.nvim` replays keys on every cursor; `:SqlDef` itself bails out
-when there are extra cursors, rather than the multicursor layer overriding
-`K` — that override deleted the buffer-local `K` for good on exit.
+`multicursor.nvim` replays keys on every cursor; the SQL commands themselves
+bail out with a warning when there are extra cursors
+(`mssql.conn.many_cursors`) — a replay can't be told from the keypress, so none
+of the calls runs — rather than the multicursor layer overriding the keys:
+overriding `K` there deleted the buffer-local `K` for good on exit.
 
 No Cyrillic in SQL query text passed to `sqlcmd` via `-Q`: the command line
 arrives as ANSI and the text gets mangled. Cyrillic in the returned result is

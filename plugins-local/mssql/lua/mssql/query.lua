@@ -510,6 +510,9 @@ end
 ---(с ! — выбранному руками): `conn@db.sql`, а занято — `conn@db~N.sql`. С именем —
 ---файл с этим именем, у существующего подключение своё, из его первой строки.
 function M.open_file(opts)
+  if sql.many_cursors("SqlQuery") then
+    return
+  end
   local name = vim.trim(opts.args or ""):gsub("%.sql$", "")
   if name:find('[/\\:*?"<>|]') then
     return notify("недопустимое имя: " .. name, vim.log.levels.ERROR)
@@ -575,6 +578,9 @@ end
 ---на другом сервере нужная база редко совпадает с прежней, а подставить её молча —
 ---значит выполнить запрос не там.
 function M.switch()
+  if sql.many_cursors("SqlQuery") then
+    return
+  end
   local buf = vim.api.nvim_get_current_buf()
   if not vim.b[buf].sqlquery then
     return pin(buf)
@@ -804,6 +810,9 @@ end
 ---Есть заголовки `-- sqlquery:` ниже первой строки — по секциям (M.sections), каждая
 ---на своём подключении; с ! заголовки не в счёт, всё уходит туда, куда выбрали.
 function M.run(opts)
+  if sql.many_cursors("SqlQuery") then
+    return
+  end
   if not sql.ensure("SqlQuery") then
     return
   end
@@ -1035,6 +1044,9 @@ end
 ---перезаписи нет сознательно: повторная выгрузка в тот же файл — обычный сценарий, а не
 ---случайность. Явный путь не спрашивается — команда остаётся пригодной для скриптов.
 function M.export(opts)
+  if sql.many_cursors("SqlExport") then
+    return
+  end
   if not sql.ensure("SqlExport") then
     return
   end

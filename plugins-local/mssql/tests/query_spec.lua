@@ -1598,3 +1598,71 @@ describe("b:db запроса", function()
     eq(nil, vim.b.sqlcomplete_tried)
   end)
 end)
+
+describe("несколько курсоров", function()
+  local TEXT =
+    "несколько курсоров — команда не выполнена, <Esc> оставит один"
+  local CASES = {
+    { "mssql.object", "define", { fargs = { "dbo.x" } } },
+    { "mssql.object", "rows", { fargs = { "dbo.x" } } },
+    { "mssql.object", "enum", { fargs = { "1" } } },
+    { "mssql.object", "usages", { args = "x", fargs = { "x" } } },
+    { "mssql.object", "file", { fargs = { "dbo.x" } } },
+    { "mssql.deploy", "deploy", { fargs = {} } },
+    { "mssql.deploy", "deploy_commit", { fargs = {} } },
+    { "mssql.query", "run", { range = 0, args = "", bang = false } },
+    { "mssql.query", "export", { range = 0, args = "C:/no/such.txt", bang = false } },
+    { "mssql.query", "open_file", { args = "", bang = false } },
+    { "mssql.query", "switch", {} },
+  }
+  for _, case in ipairs(CASES) do
+    local module, name, opts = unpack(case)
+    it(name .. " не выполняется и говорит почему", function()
+      local q, log = setup()
+      local sql = require("mssql.conn")
+      local ran = 0
+      sql.ensure = function()
+        return true
+      end
+      sql.sqlcmd = function()
+        ran = ran + 1
+        return {}
+      end
+      package.loaded["multicursor-nvim"] = {
+        hasCursors = function()
+          return true
+        end,
+      }
+      local before = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+      local ok, err = pcall(require(module)[name], opts)
+      package.loaded["multicursor-nvim"] = nil
+      assert(ok, err)
+      eq(0, ran)
+      eq({}, log.queries)
+      eq(before, vim.api.nvim_buf_get_lines(0, 0, -1, false))
+      eq({}, q.names())
+      eq({ { msg = TEXT, level = vim.log.levels.WARN } }, log.notes)
+    end)
+  end
+  it("повторы заменяют одно уведомление", function()
+    package.loaded["multicursor-nvim"] = {
+      hasCursors = function()
+        return true
+      end,
+    }
+    local sql = t.fresh()
+    local notify, ids = vim.notify, {}
+    vim.notify = function(_, _, opts)
+      ids[#ids + 1] = opts.id
+    end
+    local ok, err = pcall(function()
+      sql.many_cursors("a")
+      sql.many_cursors("b")
+    end)
+    vim.notify = notify
+    package.loaded["multicursor-nvim"] = nil
+    assert(ok, err)
+    eq(2, #ids)
+    t.truthy(ids[1] and ids[1] == ids[2], "постоянный id")
+  end)
+end)

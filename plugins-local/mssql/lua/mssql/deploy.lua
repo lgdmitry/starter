@@ -281,6 +281,9 @@ end
 ---@param opts table аргументы команды: [1] — имя подключения, [2] — база;
 ---с ! подключение всегда спрашивается, без ! выбирается само, когда это однозначно
 function M.deploy(opts)
+  if sql.many_cursors("SqlDeploy") then
+    return
+  end
   local file = vim.api.nvim_buf_get_name(0)
   if file == "" or vim.bo.buftype ~= "" then
     return notify("нет файла в буфере", vim.log.levels.ERROR)
@@ -580,6 +583,9 @@ end
 ---с коммитом: иначе в базу уехала бы незакоммиченная правка, которой в коммите нет.
 ---@param opts table аргументы команды: [1] — коммит (по умолчанию HEAD); ! — как у :SqlDeployFiles!
 function M.deploy_commit(opts)
+  if sql.many_cursors("SqlDeployCommit") then
+    return
+  end
   if not sql.ensure("SqlDeployCommit") then
     return
   end
