@@ -34,6 +34,26 @@ local function without_sqlfluff(list)
 end
 
 return {
+  -- dadbod передаёт запрос временным файлом, а tempname() в nvim 0.13 отдаёт путь с
+  -- прямыми слэшами: sqlcmd принимает «/Users…» за свой ключ и отвечает «file C: Access is
+  -- denied» — на каждую букву, раз соединение проверяет дополнение. Свои команды
+  -- переводят путь сами (mssql.conn.native_path), здесь подменяем функцию адаптера.
+  -- runtime — чтобы автозагрузка потом не вернула исходную.
+  {
+    "tpope/vim-dadbod",
+    optional = true,
+    config = function()
+      if vim.fn.has("win32") == 0 then
+        return
+      end
+      vim.cmd([[
+        runtime autoload/db/adapter/sqlserver.vim
+        function! db#adapter#sqlserver#input(url, in) abort
+          return db#adapter#sqlserver#interactive(a:url) + ['-i', tr(a:in, '/', '\')]
+        endfunction
+      ]])
+    end,
+  },
   {
     "mason-org/mason.nvim",
     opts = function(_, opts)

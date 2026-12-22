@@ -374,6 +374,11 @@ No Cyrillic in SQL query text passed to `sqlcmd` via `-Q`: the command line
 arrives as ANSI and the text gets mangled. Cyrillic in the returned result is
 fine.
 
+dadbod itself (completion, `:DBUI`) passes the query as a temp file, and in nvim 0.13
+`tempname()` has forward slashes, which `sqlcmd` cuts at the colon (`file C: Access is
+denied`): `lua/plugins/dadbod.lua` replaces the adapter's `input` function with one that
+turns them back.
+
 Do not route queries through dadbod's own `:DB` / `<leader>S`: its sqlserver
 adapter calls `sqlcmd` with no `-f` at all, so both the query file it writes
 and the output it reads back are ANSI — Cyrillic breaks in the *result*, not
