@@ -568,3 +568,25 @@ describe("сервер не ответил — это не «базы нет»",
     eq(SILENT, err)
   end)
 end)
+
+describe("файл в UTF-16", function()
+  for _, order in ipairs({ "le", "be" }) do
+    it("цель первой строкой, " .. order, function()
+      local target = setup()
+      local path = PLAIN .. "/misc/utf16.sql"
+      fx.write_utf16(path, { "-- sqlquery: crocus_dev/ServiceControle", "select 1" }, order)
+      local r = target.resolve(path)
+      os.remove(path)
+      eq("crocus_dev", r and r.conn.name)
+      eq({ "ServiceControle" }, r.dbs)
+    end)
+    it("Alter/**: база первой строкой, " .. order, function()
+      local target = setup()
+      local path = ROOT .. "/Alter/Alter_2609/utf16.sql"
+      fx.write_utf16(path, { "-- buh", "select 1" }, order)
+      local dbs, how = target.resolve_databases(path, conn("dgsql_dev"), CONNS)
+      os.remove(path)
+      eq({ "datagroup" }, dbs, how)
+    end)
+  end
+end)

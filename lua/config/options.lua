@@ -2,7 +2,8 @@
 -- Default options that are always set: https://github.com/LazyVim/LazyVim/blob/main/lua/lazyvim/config/options.lua
 -- Add any additional options here
 --
-vim.opt.fileencodings = "utf-8,cp1251"
+-- ucs-bom первым: без него UTF-16 читается как cp1251, мусором
+vim.opt.fileencodings = "ucs-bom,utf-8,cp1251"
 vim.g.lazyvim_rust_diagnostics = "rust-analyzer"
 
 -- Провайдеры не используются (плагинов на python/perl/ruby/node нет), а checkhealth

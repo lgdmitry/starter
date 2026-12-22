@@ -91,6 +91,14 @@ M.PLAIN = t.repo({
   },
 })
 
+---Файл в UTF-16 с BOM — так сохраняют SSMS и PowerShell. order — "le" или "be".
+function M.write_utf16(path, lines, order)
+  local text = table.concat(lines, "\r\n") .. "\r\n"
+  local f = assert(io.open(path, "wb"))
+  f:write(order == "le" and "\255\254" or "\254\255", vim.iconv(text, "utf-8", "utf-16" .. order))
+  f:close()
+end
+
 ---Копия подключения по имени — чтобы тест не испортил общую таблицу.
 function M.conn(name)
   for _, c in ipairs(M.CONNS) do

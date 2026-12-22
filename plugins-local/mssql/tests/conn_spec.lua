@@ -52,6 +52,27 @@ describe("with_database", function()
   end)
 end)
 
+describe("read_file", function()
+  local function read(bytes)
+    local path = vim.fs.normalize(vim.fn.tempname())
+    local f = assert(io.open(path, "wb"))
+    f:write(bytes)
+    f:close()
+    local text = t.fresh().read_file(path)
+    os.remove(path)
+    return text
+  end
+
+  it("utf-16 — в utf-8 и без BOM", function()
+    eq("я\r\n", read("\255\254\79\4\13\0\10\0"))
+    eq("я\r\n", read("\254\255\4\79\0\13\0\10"))
+  end)
+  it("utf-32 и utf-8 — как есть", function()
+    eq("\255\254\0\0s\0\0\0", read("\255\254\0\0s\0\0\0"))
+    eq("\239\187\191я", read("\239\187\191я"))
+  end)
+end)
+
 describe("output_to_utf8", function()
   local sql = t.fresh()
   it("utf-8 не трогает", function()

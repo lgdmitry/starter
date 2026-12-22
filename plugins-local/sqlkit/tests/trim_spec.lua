@@ -77,6 +77,17 @@ describe("буфер", function()
     trim.buffer(buf)
     t.truthy(lines(buf)[1]:find("select 1  $"), lines(buf)[1])
   end)
+  it("utf-16: неизменённые строки не считаются изменёнными", function()
+    for _, order in ipairs({ "le", "be" }) do
+      local bom = order == "le" and "\255\254" or "\254\255"
+      local buf = open(bom .. vim.iconv("select 'я'  \r\nselect 2  \r\n", "utf-8", "utf-16" .. order))
+      vim.bo[buf].fileformat = "dos"
+      eq({ "select 'я'  ", "select 2  " }, lines(buf), order)
+      vim.api.nvim_buf_set_lines(buf, 1, 2, false, { "select 22  " })
+      trim.buffer(buf)
+      eq({ "select 'я'  ", "select 22" }, lines(buf), order)
+    end
+  end)
   it("cp1251", function()
     -- «Привет» в cp1251
     local word = "\207\240\232\226\229\242"

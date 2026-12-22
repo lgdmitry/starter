@@ -405,6 +405,21 @@ describe("секции", function()
   end)
 end)
 
+describe("секции в закрытом файле в UTF-16", function()
+  for _, order in ipairs({ "le", "be" }) do
+    it("не выкладываются, " .. order, function()
+      vim.cmd("silent! %bwipeout!")
+      local path = fx.ROOT .. "/ics_ua97/utf16_PRC.sql"
+      local lines = { "-- sqlquery: dgsql_dev/datagroup", "select 1", "-- sqlquery: dgsql_test/datagroup", "select 2" }
+      fx.write_utf16(path, lines, order)
+      local log, last = deploy({ "ics_ua97/utf16_PRC.sql" })
+      os.remove(path)
+      eq({}, log.steps)
+      t.truthy(last:find(":SqlRun", 1, true), last)
+    end)
+  end
+end)
+
 describe("несколько BOM в начале файла", function()
   local BOM = "\239\187\191"
   for count = 2, 3 do

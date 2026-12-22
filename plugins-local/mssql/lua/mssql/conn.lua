@@ -67,6 +67,19 @@ function M.progress(msg, title)
   return stop, update
 end
 
+---UTF-16 с BOM — в utf-8: иначе в сырых байтах не найти ни заголовков секций, ни базы.
+---FF FE 00 00 — это UTF-32, не он. Именно vim.iconv: vim.fn.iconv обрывается на NUL.
+local function from_utf16(text)
+  local bom = text:sub(1, 2)
+  local encoding
+  if bom == "\255\254" and text:sub(3, 4) ~= "\0\0" then
+    encoding = "utf-16le"
+  elseif bom == "\254\255" then
+    encoding = "utf-16be"
+  end
+  return encoding and vim.iconv(text:sub(3), encoding, "utf-8") or text
+end
+
 function M.read_file(path)
   local f = io.open(path, "rb")
   if not f then
@@ -74,7 +87,7 @@ function M.read_file(path)
   end
   local text = f:read("*a") or ""
   f:close()
-  return text
+  return from_utf16(text)
 end
 
 ---Строка без BOM в начале — без всех, сколько их есть: nvim снимает у файла только

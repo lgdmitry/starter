@@ -547,8 +547,8 @@ local function pin(buf)
       if not vim.api.nvim_buf_is_valid(buf) then
         return
       end
-      -- BOM живёт в первой строке текстом (см. M.export): уехав во вторую строку под
-      -- новую, он оказался бы посреди файла, и сервер ответил бы «near '?'»
+      -- второй BOM остаётся в первой строке текстом (см. sql.strip_bom): уехав во вторую
+      -- строку под новую, он оказался бы посреди файла, и сервер ответил бы «near '?'»
       local first = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
       local bare = sql.strip_bom(first)
       local lines = { M.header({ conn = conn.name, db = db }) }
@@ -878,7 +878,7 @@ function M.export_text(text)
   return lines
 end
 
----Текст скрипта к выгрузке: BOM в первой строке бывает и текстом (см. sql.strip_bom).
+---Текст скрипта к выгрузке: второй BOM остаётся в первой строке текстом (см. sql.strip_bom).
 ---В начале входа sqlcmd его съедает, а после вставленной строки он — «Incorrect syntax
 ---near '?'». SET NOCOUNT — без «(N rows affected)»: в таблице они только мешают.
 local function export_lines(lines)

@@ -136,11 +136,11 @@
 - [x] **23. Очистка зависших `main.shada.tmp.*` не срабатывала при запуске без
   аргументов:** она ждала `VimEnter`, а LazyVim загружает `autocmds.lua` позже. Теперь чистит
   сразу при загрузке, через `vim.schedule`. `lua/config/autocmds.lua`
-- [ ] **24. UTF-16 открывается мусором:** в `fileencodings` нет `ucs-bom`. Исправить:
-  `ucs-bom,utf-8,cp1251`; заодно поправить комментарии в
-  `plugins-local/mssql/lua/mssql/query.lua:470` и `:698` — nvim снимает BOM и сейчас, в
-  тексте остаётся только второй. `:SqlDeploy` в таком файле не видит секций `-- sqlquery:`
-  и выкладывает их вместе. `lua/config/options.lua:5`
+- [x] **24. UTF-16 открывался мусором:** в `fileencodings` не было `ucs-bom`, а закрытый
+  файл выкладка пачкой читала сырыми байтами и не видела в нём секций `-- sqlquery:`, цели
+  и базы первой строкой и сторожа `OptionsDB`. Теперь `fileencodings` начинается с
+  `ucs-bom`, а `mssql.conn.read_file` перекодирует UTF-16 с BOM в utf-8.
+  `lua/config/options.lua`, `plugins-local/mssql/lua/mssql/conn.lua`
 - [ ] **25. Обёртка для which-key понимает только опцию `buffer`.** nvim 0.13 принимает и
   `buf`, а `buffer` планирует убрать в 0.15. Исправить: понимать обе, свои маппинги
   перевести на `buf`. `lua/plugins/which-key.lua:29`

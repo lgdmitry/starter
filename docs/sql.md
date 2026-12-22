@@ -50,7 +50,10 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   `<F5>` in normal/insert): deploy the current `.sql` file (the keys are global,
   so on any other file it only warns — the buffer is not even saved;
   input encoding: a BOM or valid UTF-8 goes as `-f i:65001`, any other file as
-  cp1251, `-f i:1251`); `:SqlDeployFiles` (and `<leader>dd` on Tab-selected
+  cp1251, `-f i:1251`, and UTF-16 with a BOM is left to `sqlcmd` to detect; a
+  closed file is read for its headers and target through `mssql.conn.read_file`,
+  which converts UTF-16 to UTF-8, and `fileencodings` starts with `ucs-bom`, so
+  a buffer opens it as text too); `:SqlDeployFiles` (and `<leader>dd` on Tab-selected
   entries in a snacks picker / explorer, action in `lua/plugins/snacks.lua`)
   deploys several at once. A deploy stops at the first failed step — a file,
   database or server — and lists what was not reached;
@@ -359,9 +362,9 @@ files one by one via `mssql.query.export_files`, without opening anything. For
 each file a prompt suggests the output path (default `<name>.txt` next to the
 source, as above); a relative answer is taken from the source's folder, and an
 empty answer or Esc skips that file. The connection is picked by the file's own
-rules, or once for the batch with `<leader>dO`. A file's BOM stays in the first buffer
-line as text (`fileencodings` has no `ucs-bom`, some files even carry two), and
-once `SET NOCOUNT ON;` is prepended the server sees it as `Incorrect syntax
+rules, or once for the batch with `<leader>dO`. nvim strips only the first BOM
+of a file, so the second one some files carry stays in the first buffer line as
+text, and once `SET NOCOUNT ON;` is prepended the server sees it as `Incorrect syntax
 near '?'` — so leading BOMs are stripped. The same goes for choosing a connection
 (`bind`, which inserts the `-- sqlquery:` header above the first line): without
 the strip the BOM ends up in line 2 of the file, and the server reports `Line 2 ...
