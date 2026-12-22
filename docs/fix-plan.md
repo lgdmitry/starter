@@ -130,9 +130,9 @@
   не восстанавливают (файл в аргументах, пайп, нет интерфейса), запись выключается, а
   открытая потом явно (`<leader>qs`, `<leader>ql`, `<leader>fp`) снова пишется. Пайп ловится
   по `StdinReadPre`: проверка на `VimEnter` его не видела. `lua/config/session.lua`
-- [ ] **22. `S` в visual всегда забирает Flash:** он загружается на `VeryLazy`, позже
-  multicursor. Исправить: дать разбивке выделения другую клавишу, под `<leader>m`.
-  `lua/plugins/multicursor.lua:100`
+- [x] **22. `S` в visual всегда забирал Flash:** он загружается на `VeryLazy`, позже
+  multicursor. Теперь разбивка выделения по regex — на `<leader>mr`, а `S` остаётся за Flash.
+  `lua/plugins/multicursor.lua`, `which-key.lua`
 - [ ] **23. Очистка зависших `main.shada.tmp.*` не срабатывает при запуске без
   аргументов:** она ждёт `VimEnter`, а LazyVim загружает `autocmds.lua` позже. Исправить:
   чистить сразу при загрузке. `lua/config/autocmds.lua:15`

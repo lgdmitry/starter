@@ -97,7 +97,8 @@ return {
 
       set("n", "<leader>ma", mc.alignCursors, { desc = "Выровнять курсоры по колонкам" })
       set("n", "<leader>mv", mc.restoreCursors, { desc = "Вернуть сброшенные курсоры" })
-      set("x", "S", mc.splitCursors, { desc = "Разбить выделение по regex" })
+      -- не S: в visual его держит Flash — грузится на VeryLazy, позже нас, и всегда побеждает
+      set("x", "<leader>mr", mc.splitCursors, { desc = "Разбить выделение по regex" })
       set("x", "M", mc.matchCursors, { desc = "Курсор на совпадения regex в выделении" })
       set(
         "x",

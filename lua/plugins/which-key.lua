@@ -115,6 +115,7 @@ return {
       { "<leader>mS", icon = icon("󰅁", "grey") },
       { "<leader>mA", icon = icon("󰒆", "purple") },
       { "<leader>mo", icon = icon("󰑑", "purple") },
+      { "<leader>mr", icon = icon("󰑑", "purple") },
       { "<leader>ma", icon = icon("󰉢", "purple") },
       { "<leader>mv", icon = icon("󰦛", "purple") },
       { "<leader>mx", icon = icon("󰅖", "red") },
