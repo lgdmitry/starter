@@ -38,7 +38,8 @@ return {
   -- прямыми слэшами: sqlcmd принимает «/Users…» за свой ключ и отвечает «file C: Access is
   -- denied» — на каждую букву, раз соединение проверяет дополнение. Свои команды
   -- переводят путь сами (mssql.conn.native_path), здесь подменяем функцию адаптера.
-  -- runtime — чтобы автозагрузка потом не вернула исходную.
+  -- Сначала даём dadbod самому загрузить адаптер (supports): при первом обращении он читает
+  -- его файл через :runtime и затёр бы подмену, сделанную раньше.
   {
     "tpope/vim-dadbod",
     optional = true,
@@ -47,7 +48,7 @@ return {
         return
       end
       vim.cmd([[
-        runtime autoload/db/adapter/sqlserver.vim
+        call db#adapter#supports('sqlserver:', 'input')
         function! db#adapter#sqlserver#input(url, in) abort
           return db#adapter#sqlserver#interactive(a:url) + ['-i', tr(a:in, '/', '\')]
         endfunction
