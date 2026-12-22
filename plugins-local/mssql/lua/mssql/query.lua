@@ -317,12 +317,15 @@ end
 
 ---Привязать буфер запроса к подключению и базе. b:sqlctx — та же переменная, что у окон
 ---с ответом (mssql.win): благодаря ей K, <leader>dr и новый <leader>dt отсюда
----идут в эту же базу, а не в ту, которую вычислили бы по имени буфера; b:db — для
----дополнения таблиц и колонок (vim-dadbod-completion).
+---идут в эту же базу, а не в ту, которую вычислили бы по имени буфера.
 local function bind(buf, conn, database)
   local ctx = { file = "", conn = conn.name, db = database }
   vim.b[buf].sqlctx = ctx
-  vim.b[buf].db = sql.with_database(conn.url, database)
+  -- b:db прежней базы сбрасываем сами: attach_file на записи увидит уже новый b:sqlctx.
+  -- Новую поставит mssql.complete на первой правке — асинхронно, а не здесь: с b:db
+  -- дополнение пошло бы за таблицами синхронно и подвесило :SqlConn
+  vim.b[buf].db = nil
+  vim.b[buf].sqlcomplete_tried = nil
   local header = M.header(ctx)
   -- BOM в первой строке снимаем до вставки: иначе после неё он окажется во второй
   -- строке, и сервер ответит «near '?'» (см. export_lines)
@@ -338,10 +341,6 @@ local function bind(buf, conn, database)
   local old = vim.fs.normalize(vim.api.nvim_buf_get_name(buf))
   local name = vim.fn.fnamemodify(old, ":t:r")
   move(buf, is_auto(name) and auto_path(conn.name, database, old, slug_of(name)) or old)
-  -- дополнение запомнило таблицы прошлой базы
-  if vim.fn.exists("*vim_dadbod_completion#fetch") == 1 then
-    pcall(vim.fn["vim_dadbod_completion#fetch"], buf)
-  end
 end
 
 ---Клавиши буфера запроса. Только здесь, а не в любом sql-буфере:
@@ -405,11 +404,16 @@ end
 function M.attach_file(buf)
   vim.b[buf].sqlquery = "file"
   map_keys(buf)
-  -- строку могли сменить — пусть дополнение привяжется заново, уже к новой
-  vim.b[buf].db = nil
-  vim.b[buf].sqlcomplete_tried = nil
   -- без строки подключения — без привязки: :SqlRun спросит подключение
-  vim.b[buf].sqlctx = M.parse_header(vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]) or { file = "" }
+  local ctx = M.parse_header(vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]) or { file = "" }
+  local old = vim.b[buf].sqlctx
+  -- строку сменили — пусть дополнение привяжется заново, уже к новой. А на обычном
+  -- сохранении не сбрасываем: иначе дополнение каждый раз шло бы на сервер
+  if not old or old.conn ~= ctx.conn or old.db ~= ctx.db then
+    vim.b[buf].db = nil
+    vim.b[buf].sqlcomplete_tried = nil
+  end
+  vim.b[buf].sqlctx = ctx
 end
 
 ---Спросить базу на сервере подключения. Первыми — preferred (если они есть на этом

@@ -249,7 +249,9 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   queries get `b:db` here as well (from their `-- sqlquery:` line), not on `BufReadPost`:
   with `b:db` set, vim-dadbod-completion queries the server on `FileType`, and
   a query restored from the session would hit it at startup — before
-  `config.sqldbs` has read the passwords, so `sqlcmd` asked for one.
+  `config.sqldbs` has read the passwords, so `sqlcmd` asked for one. Saving a
+  query drops `b:db` only when the connection or database in its first line
+  changed; `:SqlConn` drops it at once.
 
 Every command takes `!` (and has an uppercase-key twin: `<leader>dD`,
 `<leader>dT`, `<leader>dO`, `<leader>dU`, `gK`) to pick the connection by hand
