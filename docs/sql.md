@@ -314,7 +314,11 @@ second caches the list without passwords; reopen it. Transitional fallback:
 while a credential is missing, `SQLCMDPASSWORD` / `MSSQL_TESTPASSWORD` from the
 environment are used; if both are missing a notification shows the `cmdkey`
 command. Passwords are percent-encoded in the URL (dadbod decodes them) and
-reach `sqlcmd` only through the child's environment, never `-P`.
+reach `sqlcmd` only through the child's environment, never `-P`. A URL with a
+login and no password (right after startup, or no credential at all) doesn't
+start `sqlcmd`, the command says «нет пароля»: it would take another account's
+`SQLCMDPASSWORD` from the environment or try an empty one, and several failed
+logins lock the account.
 
 ### Changing a password
 

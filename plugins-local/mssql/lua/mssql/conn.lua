@@ -250,6 +250,8 @@ function M.select(list, prompt, cb, file)
 end
 
 ---Аргументы аутентификации sqlcmd и окружение с паролем.
+---@return string[] args, table<string, string> env
+---@return string? why запускать sqlcmd нельзя, и почему
 function M.auth_args(url)
   local u = vim.fn["db#url#parse"](vim.fn["db#resolve"](url))
   local params = u.params or {}
@@ -265,11 +267,16 @@ function M.auth_args(url)
   if trust and tostring(trust):match("^[1tTyY]") then
     table.insert(args, "-C")
   end
-  local env = {}
+  local env, why = {}, nil
   if u.password and u.password ~= "" then
     env.SQLCMDPASSWORD = u.password -- через окружение, а не -P, чтобы не светить в списке процессов
+  elseif u.user and u.user ~= "" then
+    -- без своего пароля sqlcmd взял бы SQLCMDPASSWORD другой учётки или пошёл с пустым,
+    -- а несколько неудачных входов подряд блокируют учётку
+    why =
+      "нет пароля: сразу после старта nvim он ещё читается — повторите через пару секунд"
   end
-  return args, env
+  return args, env, why
 end
 
 ---Путь для sqlcmd: путь с прямыми слэшами он обрезает на первом двоеточии
@@ -359,8 +366,13 @@ function M.sqlcmd(conn, database, extra, on_done)
   local job = { label = conn.name .. "/" .. database }
   -- vim.system бросает исключение, если запускать нечего, а разбор URL — на кривом URL;
   -- без pcall вызывающий не дошёл бы до остановки крутилки
+  local why
   local ok = pcall(function()
-    local args, env = M.auth_args(conn.url)
+    local args, env, refusal = M.auth_args(conn.url)
+    if refusal then
+      why = refusal
+      return
+    end
     local cmd = vim.list_extend({ "sqlcmd" }, args)
     vim.list_extend(cmd, { "-d", database })
     vim.list_extend(cmd, extra)
@@ -373,6 +385,10 @@ function M.sqlcmd(conn, database, extra, on_done)
       )
     end)
   end)
+  if why then
+    M.notify(why, vim.log.levels.ERROR)
+    return nil
+  end
   if not ok then
     -- текст ошибки не показываем: в нём может оказаться URL или аргументы с учёткой
     M.notify("sqlcmd не запустился: " .. job.label, vim.log.levels.ERROR)
@@ -461,9 +477,12 @@ function M.query(conn, database, sql)
   if vim.fn.executable("sqlcmd") ~= 1 then
     return {}, "sqlcmd не найден в PATH"
   end
-  local parsed, args, env = pcall(M.auth_args, conn.url)
+  local parsed, args, env, why = pcall(M.auth_args, conn.url)
   if not parsed then
     return {}, "не разобрался URL подключения" -- сам текст ошибки может содержать учётку
+  end
+  if why then
+    return {}, why
   end
   local cmd = vim.list_extend({ "sqlcmd" }, args)
   vim.list_extend(cmd, { "-d", database })

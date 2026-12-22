@@ -400,3 +400,68 @@ describe("auth_args", function()
     eq({ "-S", "h", "-E" }, (auth({ host = "h" })))
   end)
 end)
+
+describe("логин без пароля", function()
+  local NOPASS = "нет пароля"
+
+  ---Модуль с разбором URL «логин есть, пароля нет» и счётчиком запусков.
+  local function nopass(fn)
+    local sql = t.fresh()
+    local notes, started = {}, 0
+    sql.ensure = function()
+      return true
+    end
+    sql.notify = function(msg, level)
+      notes[#notes + 1] = { msg = msg, level = level }
+    end
+    local resolve, parse = rawget(vim.fn, "db#resolve"), rawget(vim.fn, "db#url#parse")
+    local system, executable = vim.system, vim.fn.executable
+    vim.fn["db#resolve"] = function(url)
+      return url
+    end
+    vim.fn["db#url#parse"] = function()
+      return { host = "h", user = "secret-user" }
+    end
+    vim.fn.executable = function()
+      return 1
+    end
+    vim.system = function()
+      started = started + 1
+      return {
+        wait = function()
+          return { code = 0, stdout = "", stderr = "" }
+        end,
+      }
+    end
+    local out = { pcall(fn, sql) }
+    vim.system, vim.fn.executable = system, executable
+    rawset(vim.fn, "db#resolve", resolve)
+    rawset(vim.fn, "db#url#parse", parse)
+    assert(out[1], out[2])
+    eq(0, started, "sqlcmd не запускался")
+    return notes, out[2], out[3]
+  end
+
+  it("sqlcmd не запускается: ошибка без логина и nil", function()
+    local notes, proc = nopass(function(sql)
+      return sql.sqlcmd({ name = "c", url = "u" }, "d", {}, function() end)
+    end)
+    eq(nil, proc)
+    eq(1, #notes)
+    eq(vim.log.levels.ERROR, notes[1].level)
+    t.truthy(notes[1].msg:find(NOPASS, 1, true), notes[1].msg)
+    eq(nil, notes[1].msg:find("secret", 1, true))
+  end)
+  it("служебный запрос — пусто и причина", function()
+    local _, rows, err = nopass(function(sql)
+      return sql.query({ name = "c", url = "u" }, "d", "select 1")
+    end)
+    eq({}, rows)
+    t.truthy(err and err:find(NOPASS, 1, true), tostring(err))
+  end)
+  it("без логина (-E) причины нет", function()
+    local args, _, why = auth({ host = "h" })
+    eq("-E", args[#args])
+    eq(nil, why)
+  end)
+end)
