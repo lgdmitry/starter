@@ -13,6 +13,7 @@ change a module, update its document **in the same commit**.
 | --- | --- |
 | Custom MS SQL layer: local plugins `plugins-local/mssql` (commands over dadbod/`sqlcmd`) and `plugins-local/sqlkit` (formatter, linter, indent), connections in `lua/config/sqldbs.lua`, target resolution, `sqlcmd` encodings | `docs/sql.md` |
 | Why the SQL layer is split the way it is | `docs/sql-refactor.md` |
+| Known bugs by number, the order of fixing them, what to leave as is | `docs/fix-plan.md` |
 | Keyboard layout switching, why no cyrillic mappings | `docs/keyboard.md` |
 
 ## Debugging: read this first

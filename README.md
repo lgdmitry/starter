@@ -13,6 +13,7 @@ LazyVim and its plugins, not from this repository — see `CLAUDE.md`
 | Debugging, verifying changes, conventions | [`CLAUDE.md`](CLAUDE.md) |
 | MS SQL layer (connections, deploy, format, lint, ...) | [`docs/sql.md`](docs/sql.md) |
 | Why the SQL layer is split the way it is | [`docs/sql-refactor.md`](docs/sql-refactor.md) |
+| Known bugs and the plan of fixes | [`docs/fix-plan.md`](docs/fix-plan.md) |
 | Keyboard layout switching | [`docs/keyboard.md`](docs/keyboard.md) |
 
 Tests for the SQL layer: `tests/sql/` (run command in `CLAUDE.md`).
