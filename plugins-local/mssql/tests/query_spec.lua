@@ -202,6 +202,23 @@ describe("постоянный запрос", function()
     eq("Crocus", vim.b.sqlctx.db)
     eq(false, vim.bo.modified)
   end)
+  it(":SqlConn снимает BOM и со строки подключения, и с текста", function()
+    local q = setup()
+    local BOM = "\239\187\191"
+    q.open_file({ args = "report", bang = false })
+    vim.cmd("stopinsert")
+    for _, case in ipairs({
+      { BOM .. BOM .. "-- sqlquery: dgsql_dev/ics_ua97", "select 1" },
+      { BOM .. "select 1" },
+    }) do
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, case)
+      vim.b.sqltarget = "не трогать"
+      answer({ "crocus_dev", "Crocus" })
+      q.switch()
+      eq({ "-- sqlquery: crocus_dev/Crocus", "select 1" }, t.lines(0))
+      eq("не трогать", vim.b.sqltarget)
+    end
+  end)
   it(":SqlConn на занятую пару — суффикс ~2", function()
     local q = setup()
     vim.fn.mkdir(q.dir, "p")
@@ -990,10 +1007,14 @@ describe(":SqlConn в обычном файле", function()
     local q = setup()
     vim.api.nvim_buf_set_lines(0, 0, -1, false, { "\239\187\191select 1" })
     vim.b.sqltarget = { conn = "dgsql_dev", host = "dgsql", dbs = { "ics_ua97" } }
+    vim.b.db = "sqlserver://old/datagroup"
+    vim.b.sqlcomplete_tried = "run 1"
     answer({ "crocus_dev", "ServiceControle" })
     q.switch()
     eq({ "-- sqlquery: crocus_dev/ServiceControle", "select 1" }, t.lines(0), "BOM снят")
     eq(nil, vim.b.sqltarget, "статус забыл прежнюю цель")
+    eq(nil, vim.b.db, "и дополнение — прежнюю базу")
+    eq(nil, vim.b.sqlcomplete_tried)
     answer({ "dgsql_dev", "datagroup" })
     q.switch()
     eq({ "-- sqlquery: dgsql_dev/datagroup", "select 1" }, t.lines(0))

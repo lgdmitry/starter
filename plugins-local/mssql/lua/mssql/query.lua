@@ -304,27 +304,38 @@ local function move(buf, new)
   end
 end
 
+---Записать строку `-- sqlquery: conn/db` первой: прежнюю заменить, иначе вставить перед
+---текстом.
+local function write_header(buf, ctx)
+  -- BOM в первой строке снимаем до вставки: иначе после неё он окажется во второй
+  -- строке, и сервер ответит «near '?'». Второй BOM nvim сам не снимает — он остаётся в
+  -- буфере текстом (см. sql.strip_bom)
+  local first = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
+  local bare = sql.strip_bom(first)
+  local lines = { M.header(ctx) }
+  if not bare:match(HEADER) then
+    lines[2] = bare
+  end
+  vim.api.nvim_buf_set_lines(buf, 0, 1, false, lines)
+end
+
+---Забыть базу дополнения, когда у буфера сменилась цель. Новую поставит mssql.complete
+---на первой правке — асинхронно, а не здесь: с b:db дополнение пошло бы за таблицами
+---синхронно и подвесило :SqlConn.
+local function forget_db(buf)
+  vim.b[buf].db = nil
+  vim.b[buf].sqlcomplete_tried = nil
+end
+
 ---Привязать буфер запроса к подключению и базе. b:sqlctx — та же переменная, что у окон
 ---с ответом (mssql.win): благодаря ей K, <leader>dr и новый <leader>dt отсюда
 ---идут в эту же базу, а не в ту, которую вычислили бы по имени буфера.
 local function bind(buf, conn, database)
   local ctx = { file = "", conn = conn.name, db = database }
   vim.b[buf].sqlctx = ctx
-  -- b:db прежней базы сбрасываем сами: attach_file на записи увидит уже новый b:sqlctx.
-  -- Новую поставит mssql.complete на первой правке — асинхронно, а не здесь: с b:db
-  -- дополнение пошло бы за таблицами синхронно и подвесило :SqlConn
-  vim.b[buf].db = nil
-  vim.b[buf].sqlcomplete_tried = nil
-  local header = M.header(ctx)
-  -- BOM в первой строке снимаем до вставки: иначе после неё он окажется во второй
-  -- строке, и сервер ответит «near '?'» (см. export_lines)
-  local first = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
-  local bare = sql.strip_bom(first)
-  if M.parse_header(bare) then
-    vim.api.nvim_buf_set_lines(buf, 0, 1, false, { header })
-  else
-    vim.api.nvim_buf_set_lines(buf, 0, 1, false, { header, bare })
-  end
+  -- b:db прежней базы сбрасываем сами: attach_file на записи увидит уже новый b:sqlctx
+  forget_db(buf)
+  write_header(buf, ctx)
   -- сразу на диск: иначе смена подключения потерялась бы вместе с несохранённым
   -- буфером, а следующий запуск пошёл бы по старой строке
   local old = vim.fs.normalize(vim.api.nvim_buf_get_name(buf))
@@ -399,8 +410,7 @@ function M.attach_file(buf)
   -- строку сменили — пусть дополнение привяжется заново, уже к новой. А на обычном
   -- сохранении не сбрасываем: иначе дополнение каждый раз шло бы на сервер
   if not old or old.conn ~= ctx.conn or old.db ~= ctx.db then
-    vim.b[buf].db = nil
-    vim.b[buf].sqlcomplete_tried = nil
+    forget_db(buf)
   end
   vim.b[buf].sqlctx = ctx
 end
@@ -545,19 +555,10 @@ local function pin(buf)
       if not vim.api.nvim_buf_is_valid(buf) then
         return
       end
-      -- второй BOM остаётся в первой строке текстом (см. sql.strip_bom): уехав во вторую
-      -- строку под новую, он оказался бы посреди файла, и сервер ответил бы «near '?'»
-      local first = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
-      local bare = sql.strip_bom(first)
-      local lines = { M.header({ conn = conn.name, db = db }) }
-      if not bare:match(HEADER) then
-        lines[2] = bare
-      end
-      vim.api.nvim_buf_set_lines(buf, 0, 1, false, lines)
+      write_header(buf, { conn = conn.name, db = db })
       -- статус и дополнение запомнили прежнюю цель — пусть возьмут новую
       vim.b[buf].sqltarget = nil
-      vim.b[buf].db = nil
-      vim.b[buf].sqlcomplete_tried = nil
+      forget_db(buf)
       notify(("файл теперь выкладывается в %s/%s"):format(conn.name, db))
     end)
   end, file)
