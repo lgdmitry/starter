@@ -12,25 +12,20 @@
 -- оставляет его, если процесс убили до переименования. Когда заняты все 26 букв, каждый
 -- выход падает с E138, а история/метки/регистры перестают сохраняться совсем.
 -- Подчищаем остатки старше суток: работающий экземпляр столько свой файл не держит.
-vim.api.nvim_create_autocmd("VimEnter", {
-  group = vim.api.nvim_create_augroup("shada_tmp_cleanup", { clear = true }),
-  once = true,
-  desc = "Удалять зависшие main.shada.tmp.* старше суток",
-  callback = function()
-    vim.schedule(function()
-      local dir = vim.fn.stdpath("state") .. "/shada"
-      for name, kind in vim.fs.dir(dir) do
-        if kind == "file" and name:match("^main%.shada%.tmp%.%a$") then
-          local path = dir .. "/" .. name
-          local stat = vim.uv.fs_stat(path)
-          if stat and os.time() - stat.mtime.sec > 24 * 60 * 60 then
-            vim.uv.fs_unlink(path)
-          end
-        end
+-- Без автокоманды: запущенный без аргументов nvim LazyVim загружает этот файл на VeryLazy,
+-- когда VimEnter уже прошёл.
+vim.schedule(function()
+  local dir = vim.fn.stdpath("state") .. "/shada"
+  for name, kind in vim.fs.dir(dir) do
+    if kind == "file" and name:match("^main%.shada%.tmp%.%a$") then
+      local path = dir .. "/" .. name
+      local stat = vim.uv.fs_stat(path)
+      if stat and os.time() - stat.mtime.sec > 24 * 60 * 60 then
+        vim.uv.fs_unlink(path)
       end
-    end)
-  end,
-})
+    end
+  end
+end)
 
 -- Репозитории-зеркала T-SQL (c:/repo/dgsql, c:/repo/esql): .sql файлы там в utf-8 с BOM
 -- и CRLF.

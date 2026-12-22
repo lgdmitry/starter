@@ -133,9 +133,9 @@
 - [x] **22. `S` в visual всегда забирал Flash:** он загружается на `VeryLazy`, позже
   multicursor. Теперь разбивка выделения по regex — на `<leader>mr`, а `S` остаётся за Flash.
   `lua/plugins/multicursor.lua`, `which-key.lua`
-- [ ] **23. Очистка зависших `main.shada.tmp.*` не срабатывает при запуске без
-  аргументов:** она ждёт `VimEnter`, а LazyVim загружает `autocmds.lua` позже. Исправить:
-  чистить сразу при загрузке. `lua/config/autocmds.lua:15`
+- [x] **23. Очистка зависших `main.shada.tmp.*` не срабатывала при запуске без
+  аргументов:** она ждала `VimEnter`, а LazyVim загружает `autocmds.lua` позже. Теперь чистит
+  сразу при загрузке, через `vim.schedule`. `lua/config/autocmds.lua`
 - [ ] **24. UTF-16 открывается мусором:** в `fileencodings` нет `ucs-bom`. Исправить:
   `ucs-bom,utf-8,cp1251`; заодно поправить комментарии в
   `plugins-local/mssql/lua/mssql/query.lua:470` и `:698` — nvim снимает BOM и сейчас, в
