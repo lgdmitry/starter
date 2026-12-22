@@ -84,9 +84,9 @@ local function targets(job)
   return vim.list_extend({ { conn = job.conn, databases = job.databases } }, job.also or {})
 end
 
----Выкладывает по очереди: каждый файл — в каждую свою базу. Баз обычно несколько
----(маска часто называет их пачкой: 0x3000000 -> DataGroup + ICS_UA97), и объект
----должен появиться во всех; файлов больше одного, когда выкладывают выделенное в
+---Выкладывает по очереди: каждый файл — в каждую свою базу, до первой ошибки. Баз
+---обычно несколько (маска часто называет их пачкой: 0x3000000 -> DataGroup + ICS_UA97),
+---и объект должен появиться во всех; файлов больше одного, когда выкладывают выделенное в
 ---пикере (см. M.deploy_files).
 ---
 ---also — другие серверы для того же файла (icsMaster живёт и на datagroup, и на
@@ -137,7 +137,15 @@ local function run_jobs(jobs)
     "SqlDeploy"
   )
 
-  local lines, failed = {}, {}
+  ---Шаг для сообщения: файл, база и сервер — только те, что различают шаги.
+  local function label(s)
+    return (single and "" or vim.fn.fnamemodify(s.file, ":t") .. " / ")
+      .. (many_servers and (s.conn.name .. "/") or "")
+      .. s.database
+  end
+
+  local lines = {}
+  local failed, skipped = nil, {}
   local cancelled = false
   local function finish()
     done()
@@ -151,17 +159,18 @@ local function run_jobs(jobs)
         bottom = true,
         -- курсор остаётся в файле, если деплой прошёл, и переходит в вывод,
         -- если sqlcmd вернул ошибку — её сразу надо читать
-        focus = #failed > 0,
+        focus = failed ~= nil,
       })
     end
     if cancelled then
       -- отдельным сообщением, а не «готово»: часть баз осталась со старой версией
       -- объекта, а та, на которой прервали, — вообще неизвестно с какой
       notify("прервано: " .. what .. " -> " .. target_name, vim.log.levels.WARN)
-    elseif #failed == 0 then
+    elseif not failed then
       notify("готово: " .. what .. " -> " .. target_name)
     else
-      notify("не выложилось: " .. table.concat(failed, ", "), vim.log.levels.ERROR)
+      local rest = #skipped > 0 and ("\nне дошло до: " .. table.concat(skipped, ", ")) or ""
+      notify("не выложилось: " .. failed .. rest, vim.log.levels.ERROR)
     end
   end
   local function step(i)
@@ -185,12 +194,11 @@ local function run_jobs(jobs)
         return vim.schedule(finish)
       end
       if code ~= 0 then
-        failed[#failed + 1] = (single and "" or name .. " / ")
-          .. (many_servers and (cur.conn.name .. "/") or "")
-          .. cur.database
-          .. " (код "
-          .. code
-          .. ")"
+        -- дальше не идём: следующий файл или база обычно рассчитывают на этот шаг
+        -- (данные — после схемы), и выложенное поверх ошибки чинить дольше
+        failed = label(cur) .. " (код " .. code .. ")"
+        skipped = vim.tbl_map(label, vim.list_slice(steps, i + 1))
+        return vim.schedule(finish)
       end
       vim.schedule(function()
         step(i + 1)

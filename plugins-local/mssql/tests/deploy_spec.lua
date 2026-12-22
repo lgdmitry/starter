@@ -248,3 +248,71 @@ describe("кодировка входа", function()
     eq("не запускался", codepage("\0\0\254\255\0\0\0s"))
   end)
 end)
+
+describe("остановка на ошибке", function()
+  ---deploy_files, где запуск номер fail_at возвращает ошибку.
+  local function deploy_failing(files, fail_at, cancel_at)
+    vim.cmd("silent! only")
+    vim.cmd("silent! %bwipeout!")
+    vim.cmd("enew!")
+    local sql = t.fresh()
+    local log = t.stub_sql(sql, fx.SERVERS, fx.CONNS)
+    log.steps = {}
+    sql.ensure = function()
+      return true
+    end
+    sql.sqlcmd = function(conn, db, args, on_done)
+      log.steps[#log.steps + 1] = conn.name .. "/" .. db .. " " .. vim.fs.basename(args[#args])
+      local n = #log.steps
+      on_done(n == fail_at and 1 or 0, "out " .. n, n == cancel_at)
+      return {}
+    end
+    require("mssql.deploy").deploy_files(vim.tbl_map(function(f)
+      return fx.ROOT .. "/" .. f
+    end, files))
+    vim.wait(300, function()
+      local last = log.notes[#log.notes]
+      return last
+        and (
+          last.msg:find("^не выложилось")
+          or last.msg:find("^готово")
+          or last.msg:find("^прервано")
+        )
+    end)
+    return log, log.notes[#log.notes]
+  end
+
+  it(
+    "после упавшего файла следующие не запускаются и перечислены",
+    function()
+      local log, last = deploy_failing({ "ics_ua97/a_PRC.sql", "bk/saft/s_PRC.sql", "Crocus/d_PRC.sql" }, 1)
+      eq({ "dgsql_dev/ics_ua97 a_PRC.sql" }, log.steps)
+      eq(vim.log.levels.ERROR, last.level)
+      eq(
+        "не выложилось: a_PRC.sql / dgsql_dev/ics_ua97 (код 1)\n"
+          .. "не дошло до: s_PRC.sql / dgsql_dev/datagroup, d_PRC.sql / crocus_dev/Crocus",
+        last.msg
+      )
+    end
+  )
+  it("то же между базами и серверами одного файла", function()
+    local log, last = deploy_failing({ "icsMaster/f_PRC.sql" }, 1)
+    eq({ "dgsql_dev/icsMaster f_PRC.sql" }, log.steps)
+    eq(
+      "не выложилось: dgsql_dev/icsMaster (код 1)\nне дошло до: crocus_dev/icsMaster",
+      last.msg
+    )
+    log, last = deploy_failing({ "ics_ua97/g_PRC.sql" }, 1)
+    eq(1, #log.steps)
+    eq("не выложилось: datagroup (код 1)\nне дошло до: ics_ua97", last.msg)
+  end)
+  it("упал последний шаг — перечислять нечего", function()
+    local _, last = deploy_failing({ "ics_ua97/a_PRC.sql", "bk/saft/s_PRC.sql" }, 2)
+    eq("не выложилось: s_PRC.sql / datagroup (код 1)", last.msg)
+  end)
+  it("отмена — как раньше", function()
+    local log, last = deploy_failing({ "ics_ua97/a_PRC.sql", "bk/saft/s_PRC.sql" }, nil, 1)
+    eq(1, #log.steps)
+    t.truthy(last.msg:find("^прервано"), last.msg)
+  end)
+end)
