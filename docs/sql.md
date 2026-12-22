@@ -92,8 +92,12 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   where `conn` is an existing connection — `otchet@buh` is a hand-given name)
   last only for the day: after startup (`VimEnter`, so that the session is
   restored first) those not modified since the start of today are removed.
-  Open ones — loaded or merely listed, as a session's `badd` leaves them — are
-  kept; files named by hand stay until removed.
+  Open ones are kept: loaded or merely listed in this nvim (as a session's
+  `badd` leaves them), named in a `badd` line of any saved persistence session
+  (`mssql.query.session_dir`, compared by file name), or open in another
+  running nvim (a swap file in `&directory` whose process is alive; swaps of
+  dead processes don't count). Sessions and swaps are read once per pass, and
+  only if some file got that far. Files named by hand stay until removed.
   A query buffer carries `b:sqlctx`, so a query opened from it inherits its
   connection instead of the rules.
   `:SqlRun` (`<leader>dx`, or `<F5>` in any mode, insert included — it

@@ -57,6 +57,10 @@ M.column_width = 255
 ---каждого проекта, а запрос к dev-базе к коду проекта не относится.
 M.dir = vim.fs.normalize(vim.fn.stdpath("data")) .. "/sqlquery"
 
+---Где persistence.nvim держит сессии (его умолчание): запрос, открытый в сессии другого
+---проекта, чистка тоже считает открытым.
+M.session_dir = vim.fs.normalize(vim.fn.stdpath("state")) .. "/sessions"
+
 local notify = sql.notifier("SqlQuery")
 
 ---Первая строка постоянного запроса: подключение и база. Файла, откуда запрос завели,
@@ -200,21 +204,56 @@ local function buf_by_name(name)
   end
 end
 
+---Имена файлов (без пути, в нижнем регистре), открытых не в этом nvim: в сохранённых
+---сессиях — там они строками `badd` — и в других запущенных nvim — у открытого там файла
+---есть swap.
+---@return table<string, boolean>
+local function open_elsewhere()
+  local names = {}
+  local function add(path)
+    names[vim.fn.tolower(vim.fs.basename(vim.fs.normalize(path)))] = true
+  end
+  for _, session in ipairs(vim.fn.glob(M.session_dir .. "/*.vim", true, true)) do
+    for _, line in ipairs(vim.fn.readfile(session)) do
+      local path = line:match("^badd %+%d+ (.-)\r?$")
+      if path then
+        -- :mksession экранирует пробелы, # и % обратным слешем; разделители у него прямые
+        add((path:gsub("\\(.)", "%1")))
+      end
+    end
+  end
+  -- имя swap — полный путь файла с % вместо разделителей. Отбираем по имени: swapinfo
+  -- читает файл, а чужих swap накапливаются сотни
+  local ours = "%" .. vim.fn.tolower(vim.fs.basename(M.dir)) .. "%"
+  for _, swap in ipairs(vim.fn.swapfilelist()) do
+    if vim.fn.tolower(vim.fs.basename(swap)):find(ours, 1, true) then
+      local info = vim.fn.swapinfo(swap)
+      -- pid = 0 — процесса уже нет. Такие swap остаются после каждого падения, и считай
+      -- мы их открытыми, их запросы не стёрлись бы никогда
+      if info.fname and info.pid ~= 0 then
+        add(info.fname)
+      end
+    end
+  end
+  return names
+end
+
 ---Стереть автоматические запросы (`conn@db`, `conn@db~N`), не менявшиеся с прошлых
 ---суток. <leader>dt заводит новый файл на каждый запрос, и они копились сотнями, хотя
 ---нужны только сегодня. Файлом, а не временным буфером, они остаются ради того, чтобы
 ---случайно закрытый запрос можно было открыть снова (:SqlQueryFile <Tab>), — на
 ---следующий день это уже не нужно. Названные руками (:SqlQueryFile имя) живут, пока
 ---их не удалят: имя им давали, чтобы сохранить. Граница — начало сегодняшнего дня, а не
----24 часа: вчерашний вечерний запрос утром так же не нужен. Открытые не трогаем, и
----листнутый незагруженный тоже открыт: сессия добавляет файлы через badd.
+---24 часа: вчерашний вечерний запрос утром так же не нужен. Открытые не трогаем — ни
+---здесь (листнутый незагруженный тоже открыт: сессия добавляет файлы через badd), ни в
+---сессиях других проектов, ни в других запущенных nvim (open_elsewhere).
 ---@param now? integer для тестов
 function M.prune(now)
   local today = os.date("*t", now)
   local since = os.time({ year = today.year, month = today.month, day = today.day, hour = 0 })
-  -- подключения читаем только ради кандидата и один раз: это загрузка dadbod и поиск
-  -- .env, а prune идёт на старте nvim
-  local list
+  -- сессии, swap и подключения (загрузка dadbod, поиск .env) читаем только ради
+  -- кандидата и один раз: prune идёт на старте nvim
+  local elsewhere, list
   for _, path in ipairs(vim.fn.glob(M.dir .. "/*.sql", false, true)) do
     local stat = vim.uv.fs_stat(path)
     local name = vim.fn.fnamemodify(path, ":t:r")
@@ -222,9 +261,12 @@ function M.prune(now)
     if stat and stat.mtime.sec < since and auto_prefix(name) then
       local buf = buf_by_name(path)
       if not (buf and (vim.api.nvim_buf_is_loaded(buf) or vim.bo[buf].buflisted)) then
-        list = list or sql.connections("")
-        if is_auto(name, list) then
-          os.remove(path)
+        elsewhere = elsewhere or open_elsewhere()
+        if not elsewhere[vim.fn.tolower(vim.fs.basename(path))] then
+          list = list or sql.connections("")
+          if is_auto(name, list) then
+            os.remove(path)
+          end
         end
       end
     end

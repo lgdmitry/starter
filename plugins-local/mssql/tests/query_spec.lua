@@ -25,11 +25,17 @@ end
 local function setup()
   vim.cmd("silent! only")
   vim.cmd("silent! %bwipeout!")
+  -- swap и сессии — свои, временные: чистка запросов смотрит и туда, а на этой машине
+  -- там чужое
+  local swap = vim.fs.normalize(vim.fn.tempname())
+  vim.fn.mkdir(swap, "p")
+  vim.o.directory = swap .. "//"
   vim.cmd("silent edit! " .. vim.fn.fnameescape(FILE))
   local sql = t.fresh()
   local log = t.stub_sql(sql, F.SERVERS, F.CONNS)
   local q = require("mssql.query")
   q.dir = vim.fs.normalize(vim.fn.tempname()) .. "/sqlquery"
+  q.session_dir = vim.fs.normalize(vim.fn.tempname()) .. "/sessions"
   q.setup()
   return q, log
 end
@@ -375,6 +381,123 @@ describe("постоянный запрос", function()
     end)
     eq({}, q.names())
   end)
+  ---Сессия другого проекта с такими строками.
+  local function session(q, lines)
+    vim.fn.mkdir(q.session_dir, "p")
+    -- имя — как у persistence: путь проекта, где разделители заменены на %
+    vim.fn.writefile(lines, q.session_dir .. "/C%%repo%%other.vim")
+  end
+
+  it("prune: запрос, открытый в сессии другого проекта, остаётся", function()
+    local q = setup()
+    local names = { "dgsql_dev@datagroup", "dgsql_dev@datagroup~2", "dgsql_dev@datagroup~Мои остатки #1 %x" }
+    queries(q, names)
+    -- строки badd пишет сам :mksession — с его ~, слешами и экранированием
+    for _, name in ipairs({ names[1], names[3] }) do
+      vim.cmd("badd " .. vim.fn.fnameescape(q.dir .. "/" .. name .. ".sql"))
+    end
+    vim.fn.mkdir(q.session_dir, "p")
+    vim.cmd("mksession! " .. vim.fn.fnameescape(q.session_dir .. "/other.vim"))
+    vim.cmd("silent! %bwipeout!")
+    q.prune()
+    eq({ names[1], names[3] }, q.names())
+  end)
+  it(
+    "prune: имя в сессии сравнивается целиком и без учёта регистра",
+    function()
+      local q = setup()
+      queries(q, { "dgsql_dev@datagroup", "dgsql_dev@datagroup~2", "dgsql_dev@datagroup~3" })
+      session(q, {
+        "badd +1 ~/nvim-data/sqlquery/xdgsql_dev@datagroup.sql",
+        "badd +12 ~/nvim-data/sqlquery/DGSQL_DEV@DataGroup~2.sql",
+        "edit ~/nvim-data/sqlquery/dgsql_dev@datagroup~3.sql.bak",
+      })
+      q.prune()
+      eq({ "dgsql_dev@datagroup~2" }, q.names())
+    end
+  )
+
+  ---Второй nvim с открытым файлом path и тем же каталогом swap; ждём, пока swap появится.
+  local function other_nvim(path)
+    local before = #vim.fn.swapfilelist()
+    local job = vim.fn.jobstart({
+      vim.v.progpath,
+      "--headless",
+      "--embed",
+      "-u",
+      "NONE",
+      "-i",
+      "NONE",
+      "--cmd",
+      "let &directory = " .. vim.fn.string(vim.o.directory),
+      path,
+    }, { rpc = true })
+    t.truthy(job > 0, "nvim запустился")
+    -- ответ на запрос приходит, когда файл из командной строки уже открыт
+    vim.rpcrequest(job, "nvim_eval", "1")
+    vim.wait(3000, function()
+      return #vim.fn.swapfilelist() > before
+    end)
+    eq(before + 1, #vim.fn.swapfilelist(), "swap второго nvim")
+    return job
+  end
+
+  it(
+    "prune: открытый в другом запущенном nvim остаётся, после выхода — стирается",
+    function()
+      local q = setup()
+      queries(q, { "dgsql_dev@datagroup", "dgsql_dev@datagroup~2" })
+      local job = other_nvim(q.dir .. "/dgsql_dev@datagroup.sql")
+      local ok, err = pcall(function()
+        q.prune()
+        eq({ "dgsql_dev@datagroup" }, q.names(), "пока открыт")
+      end)
+      vim.rpcnotify(job, "nvim_command", "qa!")
+      vim.fn.jobwait({ job }, 3000)
+      assert(ok, err)
+      q.prune()
+      eq({}, q.names(), "после выхода")
+    end
+  )
+  it("prune: swap убитого nvim не защищает", function()
+    local q = setup()
+    queries(q, { "dgsql_dev@datagroup" })
+    local job = other_nvim(q.dir .. "/dgsql_dev@datagroup.sql")
+    vim.uv.kill(vim.fn.jobpid(job), "sigkill")
+    vim.fn.jobwait({ job }, 3000)
+    eq(1, #vim.fn.swapfilelist(), "swap остался")
+    q.prune()
+    eq({}, q.names())
+  end)
+  it(
+    "prune: сессии и swap читаются раз за проход и только ради кандидата",
+    function()
+      local q = setup()
+      session(q, { "badd +1 ~/x.sql" })
+      local readfile, swapfilelist = vim.fn.readfile, vim.fn.swapfilelist
+      local sessions, swaps = 0, 0
+      vim.fn.readfile = function(path, ...)
+        if path:find(q.session_dir, 1, true) then
+          sessions = sessions + 1
+        end
+        return readfile(path, ...)
+      end
+      vim.fn.swapfilelist = function()
+        swaps = swaps + 1
+        return swapfilelist()
+      end
+      local ok, err = pcall(function()
+        queries(q, { "my", "dgsql_dev@datagroup" }, "dgsql_dev@datagroup")
+        q.prune()
+        eq({ 0, 0 }, { sessions, swaps }, "без кандидатов")
+        queries(q, { "dgsql_dev@datagroup~2", "dgsql_dev@datagroup~3" })
+        q.prune()
+        eq({ 1, 1 }, { sessions, swaps })
+      end)
+      vim.fn.readfile, vim.fn.swapfilelist = readfile, swapfilelist
+      assert(ok, err)
+    end
+  )
   it("q — названный руками с @ не переименовывается", function()
     local q = setup()
     q.open_file({ args = "otchet@buh", bang = false })
