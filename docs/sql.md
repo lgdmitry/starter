@@ -42,8 +42,10 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   pressed in insert. The answer doesn't take the focus if you have left while
   `sqlcmd` was running — another window (a picker, lazygit), a mode other than
   normal, or a pending prompt (still in insert with nothing typed since the
-  launch doesn't count): it is then opened or updated beside the window the
-  query came from, in its tab (`mssql.win.origin`).
+  launch doesn't count): it is then opened or updated in the tab the query came
+  from, in its usual place (a bottom answer goes under the query's window if
+  that tab isn't the current one), and the cursor stays where it is
+  (`mssql.win.origin`).
 - `plugins-local/mssql/lua/mssql/deploy.lua` — `:SqlDeploy` (`<leader>dd`,
   `<F5>` in normal/insert): deploy the current `.sql` file (the keys are global,
   so on any other file it only warns — the buffer is not even saved;
