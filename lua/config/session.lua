@@ -102,6 +102,19 @@ function M.restore()
   return false
 end
 
+---Сессия хранит настройки свёрток окна ('sessionoptions' = folds). В записанных до
+---отключения treesitter для sql лежит его foldexpr: он вернул бы и свёртки, и разбор
+---запросов, а при выходе записался бы снова. Возвращаем таким окнам обычные свёртки.
+local function drop_sql_ts_folds()
+  for _, win in ipairs(vim.api.nvim_list_wins()) do
+    local name = vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(win))
+    if name:lower():match("%.sql$") and vim.wo[win].foldexpr:find("treesitter", 1, true) then
+      vim.wo[win][0].foldmethod = vim.go.foldmethod
+      vim.wo[win][0].foldexpr = vim.go.foldexpr
+    end
+  end
+end
+
 ---Файл :mksession буферы не закрывает: он делает только `silent only` (окна) и
 ---`badd` для своих файлов, а всё, что было открыто до него, остаётся в списке —
 ---при переключении через <leader>qS / <leader>fp в bufferline висит смесь двух проектов.
@@ -176,6 +189,12 @@ function M.setup()
         require("persistence").start()
       end
     end,
+  })
+  vim.api.nvim_create_autocmd("User", {
+    group = group,
+    pattern = "PersistenceLoadPost",
+    desc = "Убрать из окон sql свёртки treesitter",
+    callback = drop_sql_ts_folds,
   })
   vim.api.nvim_create_autocmd("User", {
     group = group,

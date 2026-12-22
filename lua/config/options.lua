@@ -38,3 +38,8 @@ require("config.keyboard").setup()
 
 -- Шрифт, анимации и клавиши GUI-клиента; вне Neovide ничего не делает.
 require("config.neovide").setup()
+
+-- .sql подсвечивает синтаксис Vim, а не treesitter (почему — lua/plugins/treesitter.lua).
+-- По умолчанию он берёт диалект Oracle, где нет GO, RAISERROR, EXEC, ISNULL и PRINT.
+-- SQL Anywhere — это Sybase, родня T-SQL: из штатных диалектов ближе всех.
+vim.g.sql_type_default = "sqlanywhere"

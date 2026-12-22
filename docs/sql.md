@@ -238,6 +238,13 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   — trimming the whole file rewrote thousands of legacy lines and changed
   literal values. The disk, not git: it is synchronous and does not depend on
   gitsigns, whose data can lag behind at write time.
+- Highlighting is Vim's own syntax, not treesitter: the sql grammar puts a third to
+  nearly all lines of a dgsql procedure into `ERROR` nodes, and preparing its queries cost
+  ~130 ms at startup. `lua/plugins/treesitter.lua` maps the filetype to a language that
+  doesn't exist, so every plugin skips it; the dialect is `g:sql_type_default` in
+  `lua/config/options.lua` (`sqlanywhere` knows `GO`, `RAISERROR`, `ISNULL`; the default
+  Oracle one doesn't). Folds go by indent; `session.lua` drops the treesitter
+  `foldexpr` that older sessions carry.
 - `plugins-local/sqlkit/lua/sqlkit/indent.lua` — `indentexpr` for sql buffers, set from
   `plugins-local/sqlkit/indent/sql.lua` (plugin dir is ahead of `$VIMRUNTIME` in rtp, and
   `LazyVim.set_default` doesn't override an option set outside `$VIMRUNTIME`).
