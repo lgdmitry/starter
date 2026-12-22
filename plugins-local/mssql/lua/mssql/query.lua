@@ -41,7 +41,8 @@
 -- что и ответ). С ! (:SqlQueryFile!, :SqlRun!) спрашиваются подключение и база.
 -- Строка `-- sqlquery: conn/db` ниже первой начинает секцию со своим подключением —
 -- :SqlRun и :SqlExport выполняют секции каждую там, а ответы показывают одним окном и
--- пишут в один файл (M.sections); :SqlDeploy такой файл не выкладывает.
+-- пишут в один файл (M.sections); :SqlDeploy такой файл не выкладывает. Строка внутри
+-- комментария или литерала — не заголовок (M.headers).
 
 local sql = require("mssql.conn")
 local target = require("mssql.target")
@@ -549,9 +550,39 @@ function M.switch()
   end)
 end
 
----Цель из строки заголовка номер i; nil — строка не заголовок.
-local function header_at(all, i)
-  return M.parse_header(all[i])
+---Заголовки `-- sqlquery:` файла: номер строки → цель. Строка, продолжающая начатое выше
+---(блочный комментарий, литерал, имя в скобках или кавычках), — не заголовок: иначе
+---закомментированная секция выполнилась бы на своём подключении. Незакрытое прячет всё
+---под собой — сервер такой пакет всё равно отвергнет целиком.
+---@param lines string[] файл целиком: по куску не узнать, открыт ли комментарий
+---@return table<integer, table>
+function M.headers(lines)
+  local found, last = {}, 1
+  for i, line in ipairs(lines) do
+    found[i] = M.parse_header(line)
+    if found[i] then
+      last = i
+    end
+  end
+  -- разбор только когда есть что проверять и только до последней похожей строки:
+  -- обычный файл бывает на десятки тысяч строк, а заголовков в нём нет
+  if last == 1 then
+    return found
+  end
+  local head = {}
+  for i = 1, last do
+    -- "\n" внутри строки буфера — это NUL: как есть он сдвинул бы номера строк
+    head[i] = (lines[i]:gsub("\n", " "))
+  end
+  -- require здесь: sqlkit — другой плагин, и порядок их загрузки нам не известен
+  local token = require("sqlkit.token")
+  -- запись токенизатора — строка файла вместе с теми, что заняты начатым в ней токеном
+  for _, rec in ipairs(token.tokenize(table.concat(head, "\n"), 4)) do
+    for i = rec.first + 1, rec.last do
+      found[i] = nil
+    end
+  end
+  return found
 end
 
 ---Строки буфера и диапазон команды. С выделением (opts.region, по элементу на строку
@@ -567,10 +598,11 @@ local function command_range(opts)
   end
   local text = all
   if opts.region then
+    local headers = M.headers(all)
     text = vim.list_extend({}, all)
     for i, s in ipairs(opts.region) do
       local n = line1 + i - 1
-      if not header_at(all, n) then
+      if not headers[n] then
         text[n] = s
       end
     end
@@ -578,7 +610,7 @@ local function command_range(opts)
   return all, line1, line2, text
 end
 
----Секции строк line1..line2 буфера: заголовок `-- sqlquery: conn/db` в любом месте
+---Секции строк line1..line2 буфера: заголовок `-- sqlquery: conn/db` (M.headers)
 ---начинает новую, и до следующего заголовка запрос идёт туда — так в одном файле
 ---держат один и тот же запрос к dev и test и сравнивают ответы. Диапазон с середины
 ---секции берёт цель ближайшего заголовка выше. Строка заголовка в запрос не попадает,
@@ -588,13 +620,11 @@ end
 ---@return { ctx: table?, line: integer, lines: string[] }[] ctx = nil — заголовка выше
 ---нет (цель по обычным правилам); line — строка заголовка (0 — без него)
 function M.sections(all, line1, line2, text)
-  local function header(i)
-    return header_at(all, i)
-  end
+  local headers = M.headers(all)
   text = text or all
   local cur = { line = 0, lines = {} }
   for i = line1, 1, -1 do
-    local ctx = header(i)
+    local ctx = headers[i]
     if ctx then
       cur = { ctx = ctx, line = i, lines = {} }
       break
@@ -602,7 +632,7 @@ function M.sections(all, line1, line2, text)
   end
   local list = { cur }
   for i = line1, line2 do
-    local ctx = header(i)
+    local ctx = headers[i]
     if ctx then
       if i ~= cur.line then
         cur = { ctx = ctx, line = i, lines = {} }
@@ -634,8 +664,9 @@ end
 ---Для mssql.deploy: секции он не выполняет и такой файл не выкладывает.
 ---@return integer?
 function M.section_below(lines)
+  local headers = M.headers(lines)
   for i = 2, #lines do
-    if header_at(lines, i) then
+    if headers[i] then
       return i
     end
   end

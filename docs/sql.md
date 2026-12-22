@@ -10,7 +10,8 @@ loaded from `lua/plugins/dadbod.lua`): it describes this machine, not the plugin
 The pure part — tokenizer, formatter, linter, indent, trim on save — is the
 local plugin `plugins-local/sqlkit` (spec `lua/plugins/sqlkit.lua`, modules
 `sqlkit.*`). It knows nothing about dadbod, `sqlcmd` or connections, and has
-its own specs in `plugins-local/sqlkit/tests/` (`run.lua` there).
+its own specs in `plugins-local/sqlkit/tests/` (`run.lua` there). The
+dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
 
 ## Modules
 
@@ -105,7 +106,13 @@ its own specs in `plugins-local/sqlkit/tests/` (`run.lua` there).
   A `-- sqlquery: conn/db` line *below* the
   first one starts a section that runs on its own connection
   (`mssql.query.sections`): the same query against dev and test in one file,
-  answers in one window, each under its section's header. Sections run one
+  answers in one window, each under its section's header. A line continuing
+  something opened above — a block comment (nested too), a string literal, a
+  `[…]` or `"…"` name — is not a header (`mssql.query.headers`), so a
+  commented-out section doesn't run on its own connection; anything left
+  unterminated hides every header below it (the server rejects such a batch
+  anyway). The file is tokenized only when a header-like line exists below the
+  first one, and only up to the last such line. Sections run one
   after another (`<leader>dc` stops the rest); a selection starting mid-section
   takes the header above it; BOMs before a header don't hide it on any line
   (concatenated files carry them mid-file); an unknown connection in any header

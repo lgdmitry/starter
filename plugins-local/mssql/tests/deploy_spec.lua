@@ -429,3 +429,35 @@ describe("несколько BOM в начале файла", function()
     end)
   end
 end)
+
+describe("заголовок внутри комментария", function()
+  local DEV = "-- sqlquery: dgsql_dev/datagroup"
+  local TEST = "-- sqlquery: dgsql_test/datagroup"
+  local path = fx.ROOT .. "/ics_ua97/comment_PRC.sql"
+
+  local function deploy_lines(lines)
+    vim.fn.writefile({ "select 0" }, path)
+    local log = deploy_buffer(path, lines)
+    local note = log.notes[#log.notes]
+    vim.cmd("silent! %bwipeout!")
+    os.remove(path)
+    return log.steps, note and note.msg
+  end
+
+  it("только в комментарии — :SqlDeploy не отказывает", function()
+    local steps = deploy_lines({ DEV, "select 1", "/*", TEST, "*/" })
+    eq({ "dgsql_dev/datagroup" }, steps)
+  end)
+  it("с настоящим ниже — отказывает и называет его строку", function()
+    local steps, msg = deploy_lines({ DEV, "/*", TEST, "*/", "select 1", TEST, "select 2" })
+    eq({}, steps)
+    t.truthy(msg:find("в строке 6:", 1, true), msg)
+  end)
+  it(":SqlDeployFiles — по файлу с диска с CRLF", function()
+    vim.cmd("silent! %bwipeout!")
+    vim.fn.writefile({ DEV .. "\r", "/*\r", TEST .. "\r", "*/\r" }, path)
+    local log = deploy({ "ics_ua97/comment_PRC.sql" })
+    os.remove(path)
+    eq({ "dgsql_dev/datagroup comment_PRC.sql" }, log.steps)
+  end)
+end)

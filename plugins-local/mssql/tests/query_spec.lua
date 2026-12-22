@@ -728,6 +728,140 @@ describe("несколько BOM перед заголовком", function()
   end)
 end)
 
+describe("заголовок внутри комментария или литерала", function()
+  local DEV = "-- sqlquery: dgsql_dev/datagroup"
+  local TEST = "-- sqlquery: dgsql_test/datagroup"
+  local COMMENTED = { DEV, "select 1", "/*", TEST, "delete from t", "go", "*/", "select 2" }
+
+  ---Транспорт и окно ответа подменены; возвращает запуски { куда, строки }.
+  local function stub()
+    local sql = require("mssql.conn")
+    sql.ensure = function()
+      return true
+    end
+    local runs = {}
+    sql.run = function(o, cb)
+      runs[#runs + 1] = { o.conn.name .. "/" .. o.db, o.lines }
+      cb(0, "n\n1\n")
+    end
+    require("mssql.win").show = function() end
+    return runs
+  end
+
+  local function run(lines, opts)
+    local q = setup()
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+    local runs = stub()
+    q.run(vim.tbl_extend("force", { range = 0, bang = false }, opts or {}))
+    vim.cmd("silent edit!")
+    return runs
+  end
+
+  it(":SqlRun: закомментированная секция — не секция", function()
+    eq({ { "dgsql_dev/datagroup", COMMENTED } }, run(COMMENTED))
+  end)
+
+  it(":SqlExport — тоже", function()
+    local q = setup()
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, COMMENTED)
+    local runs = stub()
+    q.export({ range = 0, args = vim.fs.normalize(vim.fn.tempname()) .. "/c.txt", bang = false })
+    eq({ { "dgsql_dev/datagroup", vim.list_extend({ "SET NOCOUNT ON;" }, COMMENTED) } }, runs)
+    vim.cmd("silent! %bwipeout!")
+  end)
+
+  for label, body in pairs({
+    ["вложенный комментарий"] = { "/* a", "/* b */", TEST, "*/" },
+    ["литерал на несколько строк"] = { "select '", TEST, "it''s", TEST, "'" },
+    ["литерал N'…'"] = { "select N'a", TEST, "'" },
+    ["имя в скобках"] = { "select 1 as [a", TEST, "]" },
+    ["имя в кавычках"] = { 'select 1 as "a', TEST, '"' },
+    ["комментарий не закрыт"] = { "/*", TEST, "delete from t" },
+    ["литерал не закрыт"] = { "select 'a", TEST, "delete from t" },
+  }) do
+    it(label, function()
+      local lines = vim.list_extend({ DEV }, body)
+      eq({ { "dgsql_dev/datagroup", lines } }, run(lines))
+    end)
+  end
+
+  it(
+    "после закрытия комментария и литерала заголовок настоящий",
+    function()
+      for _, body in ipairs({
+        { "/*", "-- sqlquery: nope/x", "*/", TEST },
+        { "select '", "-- sqlquery: nope/x", "'", TEST },
+        { "/* a */ -- /*", TEST },
+        { "select '/*'", TEST },
+      }) do
+        local lines = vim.list_extend({ DEV }, body)
+        lines[#lines + 1] = "select 2"
+        local runs = run(lines)
+        eq({ "dgsql_dev/datagroup", "dgsql_test/datagroup" }, { runs[1][1], runs[2][1] }, body[1])
+        eq({ "select 2" }, runs[2][2], body[1])
+      end
+    end
+  )
+
+  it(
+    "выделение внутри комментария идёт на настоящий заголовок выше",
+    function()
+      local lines = { DEV, "select 1", TEST, "/*", "-- sqlquery: nope/x", "select 3", "*/" }
+      eq({ { "dgsql_test/datagroup", { "select 3" } } }, run(lines, { range = 2, line1 = 6, line2 = 6 }))
+    end
+  )
+
+  it(
+    "закомментированный заголовок режется по выделению, как текст",
+    function()
+      eq(
+        { { "dgsql_dev/datagroup", { "sqlquery" } } },
+        run(COMMENTED, { range = 2, line1 = 4, line2 = 4, region = { "sqlquery" } })
+      )
+    end
+  )
+
+  it("без заголовков ниже первой строки файл не разбирается", function()
+    local token = require("sqlkit.token")
+    local tokenize, calls = token.tokenize, 0
+    token.tokenize = function(...)
+      calls = calls + 1
+      return tokenize(...)
+    end
+    run({ DEV, "/* sqlquery: */", "select 1" })
+    eq(0, calls, "один заголовок первой строкой")
+    run({ "select 1", "select 2" })
+    eq(0, calls, "без заголовков")
+    run({ DEV, "select 1", TEST, "select 2" })
+    token.tokenize = tokenize
+    t.truthy(calls > 0, "с заголовком ниже — разбирается")
+  end)
+
+  it(
+    "разбирается только до последней строки, похожей на заголовок",
+    function()
+      local token = require("sqlkit.token")
+      local tokenize, seen = token.tokenize, nil
+      token.tokenize = function(text, ...)
+        seen = text
+        return tokenize(text, ...)
+      end
+      local q = setup()
+      eq(3, q.section_below({ DEV, "select 1", TEST, "select 2", "select 3" }))
+      token.tokenize = tokenize
+      eq(table.concat({ DEV, "select 1", TEST }, "\n"), seen)
+    end
+  )
+
+  it(
+    "NUL в строке (в буфере он приходит как \\n) не сдвигает номера",
+    function()
+      local q = setup()
+      eq(5, q.section_below({ DEV, "/*", "a\nb\nc", "*/", TEST }))
+    end
+  )
+end)
+
 describe(":SqlConn в обычном файле", function()
   it("записывает цель первой строкой, повторно — заменяет", function()
     local q = setup()
