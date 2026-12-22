@@ -94,7 +94,9 @@ or variable, which only shows up when the server rejects it.
   falling back to another project's session (`NVIM_RESTORE_LAST=1` forces the
   latest one). On a session switch it saves the old project on
   `DirChangedPre` and wipes its file buffers on `PersistenceLoadPre` —
-  `:mksession` alone leaves them behind.
+  `:mksession` alone leaves them behind. When it does not restore (a file
+  argument, a pipe, no UI) it also stops persistence, so that exiting cannot
+  overwrite the project's session; loading a session by hand starts it again.
 - `colors/herdr.lua` — the colorscheme on Windows (`lua/plugins/colorscheme.lua`
   picks it by system): Herdr's own graphite / paper palettes through
   base16-nvim, picked by `background` and redrawn when it changes, so nvim

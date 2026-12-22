@@ -121,6 +121,28 @@ end
 
 function M.setup()
   local group = vim.api.nvim_create_augroup("restore_session", { clear = true })
+  -- проверки на VimEnter пайп не видят: argc там 0, а имя буфера пустое
+  local from_stdin = false
+  -- запись сессии выключили мы, а не пользователь (<leader>qd): только такую включаем обратно
+  local stopped = false
+  vim.api.nvim_create_autocmd("StdinReadPre", {
+    group = group,
+    desc = "Запомнить, что читали пайп",
+    callback = function()
+      from_stdin = true
+    end,
+  })
+  vim.api.nvim_create_autocmd("User", {
+    group = group,
+    pattern = "PersistenceLoadPost",
+    desc = "Сессию открыли явно — писать её снова",
+    callback = function()
+      if stopped then
+        stopped = false
+        require("persistence").start()
+      end
+    end,
+  })
   vim.api.nvim_create_autocmd("User", {
     group = group,
     pattern = "PersistenceLoadPre",
@@ -145,7 +167,15 @@ function M.setup()
     callback = function()
       -- запустили с файлом (nvim file.sql), с готовым буфером (nvim +Man), из пайпа
       -- или вообще без интерфейса (--headless) — не лезем
-      if vim.fn.argc(-1) > 0 or vim.api.nvim_buf_get_name(0) ~= "" or #vim.api.nvim_list_uis() == 0 then
+      if from_stdin or vim.fn.argc(-1) > 0 or vim.api.nvim_buf_get_name(0) ~= "" or #vim.api.nvim_list_uis() == 0 then
+        -- persistence при выходе пишет сессию cwd, даже не открывав её, и «nvim файл»
+        -- затирал рабочую сессию проекта. require нужен и до загрузки плагина: иначе
+        -- запись включил бы первый же BufReadPre. Сессию, открытую до VimEnter (-S, -c),
+        -- пишем как обычно.
+        if vim.v.this_session == "" then
+          require("persistence").stop()
+          stopped = true
+        end
         return
       end
       M.restore()
