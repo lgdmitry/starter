@@ -505,7 +505,7 @@ end
 ---файл с этим именем, у существующего подключение своё, из его первой строки.
 function M.open_file(opts)
   local name = vim.trim(opts.args or ""):gsub("%.sql$", "")
-  if name:find('[/:*?"<>|]') then
+  if name:find('[/\\:*?"<>|]') then
     return notify("недопустимое имя: " .. name, vim.log.levels.ERROR)
   end
   if name ~= "" and vim.uv.fs_stat(M.dir .. "/" .. name .. ".sql") then

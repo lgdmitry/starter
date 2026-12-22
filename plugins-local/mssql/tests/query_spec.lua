@@ -1414,3 +1414,13 @@ describe("сервер не ответил при выборе базы", functi
     t.truthy(note.msg:find("не ответил: timeout", 1, true), note.msg)
   end)
 end)
+
+describe("недопустимое имя запроса", function()
+  it("обратный слеш не уводит файл из папки запросов", function()
+    local q, log = setup()
+    q.open_file({ args = "..\\x", bang = false })
+    vim.cmd("stopinsert")
+    eq(0, vim.fn.filereadable(vim.fs.dirname(q.dir) .. "/x.sql"))
+    t.truthy(log.notes[#log.notes].msg:find("недопустимое имя", 1, true), log.notes[#log.notes].msg)
+  end)
+end)
