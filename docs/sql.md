@@ -249,7 +249,9 @@ to crocus, their top folders are not in `topFolderMasks`; `ics_ua97/idf/**`,
 `ics_ua97/BillingInBuh/**` and `ics_ua97/SAP/**` are datagroup, not ics_ua97),
 address from
 `.mcp.environments.json`; databases from the file's own `usBases ... OptionsDB`
-guard if present (the mask is resolved against the `icsMaster.dbo.usBases`
+guard if present (hex or decimal mask, the `dbName` and `OptionsDB` conditions
+in either order; a guard before a `DROP` whose mask can't be read adds
+«сторож не разобран» to the reason shown) (the mask is resolved against the `icsMaster.dbo.usBases`
 of the *target* server — each server has its own registry, and `Crocus` is
 only in crocus's; default's registry is used only when the target has no
 `icsMaster`), otherwise by path rules; files under `Alter/**` take them only

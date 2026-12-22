@@ -390,3 +390,59 @@ describe("несколько BOM в начале файла", function()
     eq({ "datagroup" }, dbs, how)
   end)
 end)
+
+describe("сторож: запись маски и порядок условий", function()
+  -- 0x3000000 десятичным числом
+  local DECIMAL = "50331648"
+  local function guard(where)
+    return ([[
+if not exists (select 1 from icsMaster.dbo.usBases
+                where %s)
+begin
+  DROP PROC dbo.SomeProc
+end
+go
+]]):format(where)
+  end
+  local root = t.repo({
+    name = "guards",
+    files = {
+      ["ics_ua97/dec_PRC.sql"] = guard("dbName = DB_NAME() and OptionsDB & " .. DECIMAL .. " <> 0"),
+      ["ics_ua97/rev_PRC.sql"] = guard("OptionsDB & 0x3000000 <> 0 and dbName = DB_NAME()"),
+      ["ics_ua97/revdec_PRC.sql"] = guard("OptionsDB&" .. DECIMAL .. "<>0 and dbName=db_name()"),
+      ["ics_ua97/odd_PRC.sql"] = guard("dbName = DB_NAME() and (OptionsDB & @mask) <> 0"),
+      ["ics_ua97/odd_exists_PRC.sql"] = "if exists (select 1 from icsMaster.dbo.usBases\n"
+        .. "  where dbName = DB_NAME() and OptionsDB & @m = 0)\n  drop view dbo.v\n",
+      -- не DROP объекта: условное содержимое, предупреждать не о чем
+      ["ics_ua97/cond_TAB.sql"] = "if not exists (select 1 from icsMaster.dbo.usBases\n"
+        .. "  where dbName = DB_NAME() and OptionsDB & @m <> 0)\n  create index ix on dbo.t (a)\n",
+    },
+  })
+  local function dbs_of(file)
+    local target = setup()
+    return target.resolve_databases(root .. "/ics_ua97/" .. file, conn("dgsql_dev"), CONNS)
+  end
+
+  for _, case in ipairs({
+    { "десятичная маска", "dec_PRC.sql", "usBases " .. DECIMAL },
+    { "сначала OptionsDB, потом dbName", "rev_PRC.sql", "usBases 0x3000000" },
+    { "обратный порядок и десятичная", "revdec_PRC.sql", "usBases " .. DECIMAL },
+  }) do
+    it(case[1], function()
+      local dbs, how = dbs_of(case[2])
+      eq({ "datagroup", "ics_ua97" }, dbs)
+      eq(case[3], how)
+    end)
+  end
+  it("маска не разобралась — база как раньше, но с пометкой", function()
+    for _, file in ipairs({ "odd_PRC.sql", "odd_exists_PRC.sql" }) do
+      local dbs, how = dbs_of(file)
+      eq({ "ics_ua97" }, dbs, file)
+      eq("по пути ics_ua97/**, сторож не разобран", how, file)
+    end
+  end)
+  it("условное содержимое без DROP — без пометки", function()
+    local _, how = dbs_of("cond_TAB.sql")
+    eq("по пути ics_ua97/**", how)
+  end)
+end)

@@ -6,7 +6,7 @@
 --            своего правила PATH_RULES (ServiceControle -> crocus), иначе
 --            defaultServerEnvironment; адрес из .mcp.environments.json, а
 --            логин/пароль — из подключения DB_UI_* с таким же хостом;
---   базы   — из «сторожа» самого файла, если он там есть (usBases ... OptionsDB & 0x…
+--   базы   — из «сторожа» самого файла, если он там есть (usBases ... OptionsDB & маска
 --            рядом с DROP — так объект сам говорит, в каких базах он должен жить;
 --            маска часто даёт несколько баз: 0x3000000 -> datagroup + ics_ua97),
 --            иначе по пути внутри репозитория — см. PATH_RULES ниже; в Alter/** —
@@ -183,16 +183,59 @@ local function drops_object(chunk)
   return false
 end
 
----Маска OptionsDB из сторожа файла. Масок бывает несколько (в файле несколько
----объектов) — берём первую, как это делает скилл deploy-commit.
-local function guard_mask(file)
-  local text = sql.read_file(file):lower()
-  for pos, mask in text:gmatch("()usbases%s+where%s+dbname%s*=%s*db_name%(%)%s+and%s+optionsdb%s*&%s*(0x%x+)") do
-    local before = text:sub(math.max(1, pos - 80), pos - 1)
-    if before:match("if%s+not%s+exists%s*%(%s*select[^()]*$") and drops_object(text:sub(pos, pos + 400)) then
-      return mask
+-- Маску пишут и шестнадцатеричной, и десятичной, а два условия — в любом порядке.
+local DBNAME = "dbname%s*=%s*db_name%(%)"
+local OPTIONS = "optionsdb%s*&%s*(%w+)"
+local GUARDS = {
+  "()usbases%s+where%s+" .. DBNAME .. "%s+and%s+" .. OPTIONS,
+  "()usbases%s+where%s+" .. OPTIONS .. "%s*<>%s*0%s+and%s+" .. DBNAME,
+}
+
+---Есть ли в тексте самоудаление по usBases ... OptionsDB, в каком бы виде условие ни
+---было записано.
+local function looks_guarded(text)
+  for _, head in ipairs({ "if%s+exists%s*()", "if%s+not%s+exists%s*()" }) do
+    for pos in text:gmatch(head) do
+      local cond = text:match("^%b()", pos)
+      if
+        cond
+        and cond:find("usbases", 1, true)
+        and cond:find("optionsdb", 1, true)
+        and drops_object(text:sub(pos + #cond, pos + #cond + 400))
+      then
+        return true
+      end
     end
   end
+  return false
+end
+
+---Маска OptionsDB из сторожа файла. Масок бывает несколько (в файле несколько
+---объектов) — берём первую, как это делает скилл deploy-commit.
+---@return string? mask
+---@return boolean? unparsed сторож, похоже, есть, а маску из него взять не вышло
+local function guard_mask(file)
+  local text = sql.read_file(file):lower()
+  local first, found
+  for _, guard in ipairs(GUARDS) do
+    for pos, mask in text:gmatch(guard) do
+      local before = text:sub(math.max(1, pos - 80), pos - 1)
+      if
+        (mask:match("^0x%x+$") or mask:match("^%d+$"))
+        and before:match("if%s+not%s+exists%s*%(%s*select[^()]*$")
+        and drops_object(text:sub(pos, pos + 400))
+      then
+        if not first or pos < first then
+          first, found = pos, mask
+        end
+        break
+      end
+    end
+  end
+  if found then
+    return found
+  end
+  return nil, looks_guarded(text)
 end
 
 local mask_cache = {}
@@ -469,7 +512,9 @@ function M.resolve_databases(file, conn, list)
   if alter ~= nil then
     return alter or {}, alter_how
   end
-  local mask = guard_mask(file)
+  local mask, unparsed = guard_mask(file)
+  -- базу всё равно выбираем по пути, но молчать нельзя: объект мог жить не только там
+  local note = unparsed and ", сторож не разобран" or ""
   if mask then
     -- Реестр — с того сервера, куда едет файл: сторож при выкладке смотрит в icsMaster
     -- своего сервера, а реестры у серверов разные (Crocus 0x8000000 записан только на
@@ -500,12 +545,12 @@ function M.resolve_databases(file, conn, list)
   end
   local db, how = database_by_rules(file, conn)
   if db == false then
-    return {}, how -- правило знает, что базы нет: запасное тут только навредит
+    return {}, how .. note -- правило знает, что базы нет: запасное тут только навредит
   end
   if not db then
     db, how = database_by_path(file, conn)
   end
-  return db and { db } or {}, how
+  return db and { db } or {}, how .. note
 end
 
 ---Подключение и базы по правилам, без вопросов — для тех, кому спрашивать нельзя:

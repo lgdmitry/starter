@@ -95,7 +95,7 @@ function M.stub_sql(sql, servers, conns)
     if text:find("sys.databases", 1, true) then
       return vim.deepcopy(srv.dbs)
     end
-    local mask = text:match("OptionsDB & (0x%x+)")
+    local mask = text:match("OptionsDB & (%w+)")
     if mask then
       local out = {}
       for db, opts in pairs(srv.usbases or {}) do
