@@ -240,6 +240,18 @@ describe("постоянный запрос", function()
     vim.cmd("doautocmd TextChangedI")
     eq("sqlserver://dgsqltest/datagroup", vim.b.db, "на первой правке")
   end)
+  it(
+    "файл из одной строки подключения открывается без ошибки",
+    function()
+      local q = setup()
+      vim.fn.mkdir(q.dir, "p")
+      vim.fn.writefile({ "-- sqlquery: dgsql_test/datagroup" }, q.dir .. "/bare.sql")
+      q.open_file({ args = "bare", bang = false })
+      eq({ 1, 0 }, vim.api.nvim_win_get_cursor(0))
+      eq(false, vim.bo.modified)
+      eq({ conn = "dgsql_test", db = "datagroup", file = "" }, vim.b.sqlctx)
+    end
+  )
   it("строку поправили руками — после :w привязка новая", function()
     local q = setup()
     q.open_file({ args = "", bang = false })

@@ -442,7 +442,9 @@ end
 local function start_editing(buf, first_line)
   local lines = vim.api.nvim_buf_get_lines(buf, first_line - 1, -1, false)
   if #lines <= 1 and (lines[1] or "") == "" then
-    vim.api.nvim_win_set_cursor(0, { first_line, 0 })
+    -- второй строки может не быть: файл правили руками и оставили один заголовок. Не
+    -- дописываем её — открытый файл сразу стал бы изменённым
+    vim.api.nvim_win_set_cursor(0, { math.min(first_line, vim.api.nvim_buf_line_count(buf)), 0 })
   end
 end
 
