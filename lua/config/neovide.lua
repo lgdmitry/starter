@@ -16,7 +16,7 @@ function M.setup()
   end
 
   -- Тот же шрифт и кегль, что в alacritty.toml, чтобы переход между ними не бил по глазам.
-  vim.o.guifont = "JetBrainsMono NF:h15"
+  vim.o.guifont = "JetBrainsMono NF:h14"
 
   -- Neovide ставит 'background' по теме Windows, а она светлая — и gruvbox уходит в
   -- light. В Alacritty фон тёмный, потому что nvim спрашивает цвет фона у самого
