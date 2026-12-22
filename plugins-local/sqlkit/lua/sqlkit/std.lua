@@ -62,6 +62,61 @@ end
 
 local jobs = {}
 
+-- Скрипт лежит на сетевом диске, и синхронная проверка без сети вешала бы редактор на
+-- каждом сохранении. Асинхронная идёт в пуле libuv, а в нём четыре потока: зависшие
+-- проверки забили бы его весь. Поэтому — не больше одной за раз; сохранения, пришедшие,
+-- пока она идёт, ждут того же ответа, на буфер — только последнее.
+local waiting = {}
+local checking = false
+
+local function start(buf, req)
+  if jobs[buf] then
+    pcall(jobs[buf].kill, jobs[buf], 15)
+  end
+  local cmd = { req.python, req.script }
+  if req.all then
+    cmd[#cmd + 1] = "--all-lines"
+  end
+  cmd[#cmd + 1] = vim.fs.basename(req.name)
+  local job
+  job = vim.system(
+    cmd,
+    { cwd = vim.fs.dirname(req.name), text = true },
+    vim.schedule_wrap(function(r)
+      if jobs[buf] == job then
+        jobs[buf] = nil
+      end
+      -- 0 — чисто, 1 — есть находки, 2 / сигнал — ошибка запуска или git: не трогаем
+      -- прежнюю диагностику. Буфер правили после сохранения — номера строк уже врут.
+      if (r.code ~= 0 and r.code ~= 1) or not vim.api.nvim_buf_is_valid(buf) or vim.b[buf].changedtick ~= req.tick then
+        return
+      end
+      local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+      vim.diagnostic.set(ns, buf, M.parse(r.stdout, lines))
+    end)
+  )
+  jobs[buf] = job
+end
+
+local function check(script)
+  checking = true
+  vim.uv.fs_stat(script, function(_, stat)
+    -- колбэк libuv: API редактора отсюда звать нельзя
+    vim.schedule(function()
+      local reqs = waiting
+      waiting, checking = {}, false
+      if not (stat and stat.type == "file") then
+        return
+      end
+      for buf, req in pairs(reqs) do
+        if vim.api.nvim_buf_is_loaded(buf) then
+          start(buf, req)
+        end
+      end
+    end)
+  end)
+end
+
 ---Запустить lint_sql.py по файлу буфера.
 ---@param buf integer
 ---@param all? boolean все строки, а не изменённые относительно HEAD
@@ -73,36 +128,13 @@ function M.run(buf, all)
   local script = vim.g.sqlkit_lint_sql or DEFAULT_SCRIPT
   local python = vim.g.sqlkit_python or "python"
   local name = vim.api.nvim_buf_get_name(buf)
-  if name == "" or vim.fn.filereadable(script) ~= 1 or vim.fn.executable(python) ~= 1 then
+  if name == "" or vim.fn.executable(python) ~= 1 then
     return
   end
-  if jobs[buf] then
-    pcall(jobs[buf].kill, jobs[buf], 15)
+  waiting[buf] = { script = script, python = python, name = name, all = all, tick = vim.b[buf].changedtick }
+  if not checking then
+    check(script)
   end
-  local tick = vim.b[buf].changedtick
-  local cmd = { python, script }
-  if all then
-    cmd[#cmd + 1] = "--all-lines"
-  end
-  cmd[#cmd + 1] = vim.fs.basename(name)
-  local job
-  job = vim.system(
-    cmd,
-    { cwd = vim.fs.dirname(name), text = true },
-    vim.schedule_wrap(function(r)
-      if jobs[buf] == job then
-        jobs[buf] = nil
-      end
-      -- 0 — чисто, 1 — есть находки, 2 / сигнал — ошибка запуска или git: не трогаем
-      -- прежнюю диагностику. Буфер правили за время работы — номера строк уже врут.
-      if (r.code ~= 0 and r.code ~= 1) or not vim.api.nvim_buf_is_valid(buf) or vim.b[buf].changedtick ~= tick then
-        return
-      end
-      local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-      vim.diagnostic.set(ns, buf, M.parse(r.stdout, lines))
-    end)
-  )
-  jobs[buf] = job
 end
 
 function M.setup()
