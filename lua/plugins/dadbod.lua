@@ -86,10 +86,10 @@ return {
     end,
   },
   -- LazyVim вешает K на vim.lsp.buf.hover() в любом буфере, к которому присоединился
-  -- хоть какой-нибудь LSP-клиент, и без проверки, умеет ли тот hover. В sql-буферах
-  -- такой клиент есть — copilot, а hover он не поддерживает, поэтому K отвечал
-  -- "method textDocument/hover is not supported...". Перебить это своим маппингом
-  -- нельзя: LazyVim ставит K через Snacks.keymap с debounce 100мс после LspAttach,
+  -- хоть какой-нибудь LSP-клиент, и без проверки, умеет ли тот hover. С клиентом без
+  -- hover K отвечает "method textDocument/hover is not supported..." — таким в
+  -- sql-буферах был copilot; переопределение остаётся на случай следующего. Перебить
+  -- это своим маппингом нельзя: LazyVim ставит K через Snacks.keymap с debounce 100мс после LspAttach,
   -- то есть всегда последним. Поэтому переопределяем саму запись:
   --   has = "hover" — ставить K только если клиент реально умеет hover;
   --   enabled       — в sql-буферах K всегда наш, :SqlDef (см. mssql.object).

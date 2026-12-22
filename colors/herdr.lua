@@ -43,16 +43,6 @@ local palettes = {
 }
 
 require("base16-colorscheme").setup(palettes[vim.o.background] or palettes.dark)
+-- По этому имени nvim сам перечитывает тему, когда меняется 'background' (Herdr сменил
+-- светлую/тёмную, и терминал сообщил новый фон), — своя автокоманда не нужна.
 vim.g.colors_name = "herdr"
-
--- Herdr сменил светлую/тёмную тему — терминал сообщает новый фон, nvim меняет
--- 'background'; перерисовываемся, пока выбрана именно эта тема.
-vim.api.nvim_create_autocmd("OptionSet", {
-  group = vim.api.nvim_create_augroup("herdr_colors", { clear = true }),
-  pattern = "background",
-  callback = function()
-    if vim.g.colors_name == "herdr" then
-      vim.cmd.colorscheme("herdr")
-    end
-  end,
-})

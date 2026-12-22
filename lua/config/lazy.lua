@@ -35,10 +35,6 @@ require("lazy").setup({
   -- Нужен системный luarocks для Lua 5.1: hererocks на Windows не доходит до
   -- конца — Lua собирает, а установщик LuaRocks (install.bat) запустить не может.
   rocks = { enabled = true, hererocks = false },
-  -- copilot.lua тащит бинарники Copilot LSP под все платформы: ~530 МБ рабочего
-  -- дерева и ~200 МБ истории. В дефолтные 120 секунд клон не укладывается, git
-  -- убивается на середине и оставляет битый каталог с одним .git/objects.
-  git = { timeout = 600 },
   checker = {
     enabled = true, -- check for plugin updates periodically
     notify = false, -- notify on update
