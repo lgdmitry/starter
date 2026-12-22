@@ -308,8 +308,9 @@ the alphabetically first one) with `${VAR}` expanded from the environment
 name clash.
 
 Passwords are not in the environment but in Windows Credential Manager, as
-generic credentials `mssql:dev` and `mssql:test` (EXPRESS dev uses domain auth,
-`-E`; the other servers are outside the domain). Add one with
+generic credentials `mssql:dev` and `mssql:test` (`dgsql_test` deliberately uses
+`mssql:dev`; EXPRESS dev uses domain auth, `-E`; the other servers are outside
+the domain). Add one with
 `cmdkey /generic:mssql:dev /user:<login> /pass` (it prompts for the password).
 Environment variables are inherited by every process and leak into logs and
 agent transcripts; the credential store is DPAPI-encrypted and only hands out a

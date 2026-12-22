@@ -16,7 +16,8 @@
 -- mssqlclient-*, пароли — из Credential Manager (подробности у CREDREAD ниже):
 --   dev  — $SQLCMDUSER, запись mssql:dev; esql — доменная учётка (-E): в домене
 --          из наших серверов только EXPRESS;
---   test — $MSSQL_TESTUSER, запись mssql:test, только чтение.
+--   test — $MSSQL_TESTUSER, запись mssql:test, только чтение. Исключение —
+--          dgsql_test: он намеренно идёт под dev-учёткой.
 -- Хосты тоже из окружения ($MSSQL_SERVER_*, общие с MCP): сервер переедет — поменять
 -- одну переменную, а не этот файл и каждый .cmd. Dev и test живут на одном хосте и
 -- различаются инстансом (\snickers / \test), он здесь, в коде, а не в переменной.
