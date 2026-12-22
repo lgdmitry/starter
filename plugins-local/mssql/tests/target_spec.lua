@@ -186,7 +186,7 @@ describe("resolve", function()
   it("нет подключений", function()
     local target = setup()
     eq(
-      { nil, "не найдено подключений DB_UI_* в .env проекта" },
+      { nil, "нет подключений: ни в lua/config/sqldbs.lua, ни DB_UI_* в .env проекта" },
       { target.resolve(ROOT .. "/ics_ua97/a_PRC.sql", {}) }
     )
   end)

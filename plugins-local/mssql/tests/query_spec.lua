@@ -1540,3 +1540,28 @@ describe("путь выгрузки", function()
     assert(ok, type(err) == "table" and err.msg or err)
   end)
 end)
+
+describe("нет ни одного подключения", function()
+  it("сообщение называет оба источника", function()
+    local NONE = "нет подключений: ни в lua/config/sqldbs.lua, ни DB_UI_* в .env проекта"
+    local q, log = setup()
+    require("mssql.conn").connections = function()
+      return {}
+    end
+    local target = require("mssql.target")
+    local function last()
+      return log.notes[#log.notes] and log.notes[#log.notes].msg
+    end
+    q.switch()
+    eq(NONE, last(), ":SqlConn в файле")
+    log.notes = {}
+    vim.b.sqlquery = "file"
+    q.switch()
+    eq(NONE, last(), ":SqlConn в запросе")
+    vim.b.sqlquery = nil
+    eq(NONE, select(2, target.resolve(FILE)))
+    log.notes = {}
+    target.pick({ file = FILE, title = "x" }, function() end)
+    eq(NONE, last(), "pick")
+  end)
+end)

@@ -538,7 +538,7 @@ local function pin(buf)
   end
   local list = sql.connections(file)
   if #list == 0 then
-    return notify("не найдено подключений DB_UI_* в .env проекта", vim.log.levels.ERROR)
+    return notify(sql.NO_CONNECTIONS, vim.log.levels.ERROR)
   end
   local old = target.pinned(file)
   sql.select(list, "Цель файла — подключение:", function(conn)
@@ -578,7 +578,7 @@ function M.switch()
   local ctx = vim.b[buf].sqlctx or {}
   local list = sql.connections("")
   if #list == 0 then
-    return notify("не найдено подключений DB_UI_* в .env проекта", vim.log.levels.ERROR)
+    return notify(sql.NO_CONNECTIONS, vim.log.levels.ERROR)
   end
   sql.select(list, "Подключение:", function(conn)
     if not conn then

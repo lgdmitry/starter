@@ -375,7 +375,9 @@ function M.deploy_files(files, opts)
       local conn = chosen and sql.by_name(list, chosen.name)
       local t, why
       if chosen and #list > 0 and not conn then
-        why = "нет подключения " .. chosen.name .. " в .env проекта"
+        why = "нет подключения "
+          .. chosen.name
+          .. ": ни в lua/config/sqldbs.lua, ни в .env проекта"
       else
         t, why = target.resolve(file, list, conn)
       end

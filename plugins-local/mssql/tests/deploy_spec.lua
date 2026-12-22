@@ -55,7 +55,10 @@ describe("deploy_files", function()
   it("выбранного подключения нет в .env файла", function()
     local log, last = deploy({ "icsMaster/f_PRC.sql" }, { pick = true }, { name = "zzz" })
     eq({}, log.steps)
-    eq("ничего не выложено:\nf_PRC.sql: нет подключения zzz в .env проекта", last)
+    eq(
+      "ничего не выложено:\nf_PRC.sql: нет подключения zzz: ни в lua/config/sqldbs.lua, ни в .env проекта",
+      last
+    )
   end)
   it("не .sql пропускается с предупреждением", function()
     local log = deploy({ "icsMaster/f_PRC.sql", "readme.md" })

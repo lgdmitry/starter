@@ -643,7 +643,7 @@ end
 function M.resolve(file, list, conn)
   list = list or sql.connections(file)
   if #list == 0 then
-    return nil, "не найдено подключений DB_UI_* в .env проекта"
+    return nil, sql.NO_CONNECTIONS
   end
   local why
   if not conn then
@@ -806,7 +806,7 @@ function M.pick(opts, cb)
   local file = (ctx and ctx.file) or opts.file or ""
   local list = sql.connections(file)
   if #list == 0 then
-    return notify("не найдено подключений DB_UI_* в .env проекта", vim.log.levels.ERROR)
+    return notify(sql.NO_CONNECTIONS, vim.log.levels.ERROR)
   end
 
   local function go(conn)

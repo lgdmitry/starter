@@ -6,6 +6,9 @@
 
 local M = {}
 
+---Подключений два источника, и сообщение называет оба.
+M.NO_CONNECTIONS = "нет подключений: ни в lua/config/sqldbs.lua, ни DB_UI_* в .env проекта"
+
 function M.notify(msg, level, title)
   vim.notify(msg, level or vim.log.levels.INFO, { title = title or "SQL" })
 end
