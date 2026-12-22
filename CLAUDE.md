@@ -100,6 +100,10 @@ or variable, which only shows up when the server rejects it.
   The palettes are copied by hand (Herdr keeps its presets inside the binary):
   re-take them if Herdr's theme changes. graphite-nvim has no `config` any
   more: it used to set graphite-purple whenever it loaded.
+- `lua/plugins/herdr-nvim.lua` — in the nvim herdr-nvim starts (env
+  `HERDR_WORKSPACE_ID`) the Snacks dashboard is off: it starts with no file and
+  files are opened from herdr-nvim's tree. `session.lua` does not restore there
+  either (the nvim starts `--headless`, the UI attaches later).
 - `lua/config/neovide.lua` (wired from `lua/config/options.lua`) — GUI
   settings, no-op outside Neovide. All animations are off on purpose, and
   `background` is forced dark: Neovide would take it from the (light) Windows
