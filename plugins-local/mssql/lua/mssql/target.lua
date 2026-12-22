@@ -171,9 +171,10 @@ local function environments(root, conv)
   local data = read_json(root .. "/" .. (conv.mcpEnvironmentsPath or ".claude/.mcp.environments.json"))
   -- адрес там — ${secret:MSSQL_SERVER_*}, как его раскрывает сам mssql-mcp-server
   for _, e in ipairs(data and data.environments or {}) do
-    e.server = e.server and e.server:gsub("%${secret:([%w_]+)}", function(name)
-      return os.getenv(name) or ""
-    end)
+    e.server = e.server
+      and e.server:gsub("%${secret:([%w_]+)}", function(name)
+        return os.getenv(name) or ""
+      end)
   end
   return data and data.environments or {}
 end

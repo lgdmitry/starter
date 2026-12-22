@@ -55,7 +55,10 @@ describe("resolve_databases", function()
     local dbs, how = target.resolve_databases(ROOT .. "/ics_ua97/idf/i_PRC.sql", conn("dgsql_dev"), CONNS)
     eq({ "datagroup" }, dbs)
     eq("по пути ics_ua97/idf/**", how)
-    eq({ "datagroup" }, (target.resolve_databases(ROOT .. "/ics_ua97/BillingInBuh/h_PRC.sql", conn("dgsql_dev"), CONNS)))
+    eq(
+      { "datagroup" },
+      (target.resolve_databases(ROOT .. "/ics_ua97/BillingInBuh/h_PRC.sql", conn("dgsql_dev"), CONNS))
+    )
     eq({ "datagroup" }, (target.resolve_databases(ROOT .. "/ics_ua97/SAP/sap_PRC.sql", conn("dgsql_dev"), CONNS)))
   end)
   it("bk/saft/** — datagroup по правилу bk/", function()
@@ -79,31 +82,25 @@ describe("resolve_databases", function()
     eq({ "datagroup", "ics_ua97" }, dbs)
     eq("usBases 0x3000000", how)
   end)
-  it(
-    "реестр usBases читается с сервера, куда едет файл",
-    function()
-      local target, _, log = setup()
-      local dbs = target.resolve_databases(ROOT .. "/Crocus/copied_PRC.sql", conn("crocus_dev"), CONNS)
-      -- чужой сторож, скопированный из ics_ua97: на crocus его баз нет — решает путь
-      eq({ "Crocus" }, dbs)
-      local registry = vim.tbl_filter(function(q)
-        return q:find("usBases", 1, true) ~= nil
-      end, log.queries)
-      eq(1, #registry)
-      t.truthy(registry[1]:find("^crocus/icsMaster"), "реестр с crocus: " .. registry[1])
-    end
-  )
-  it(
-    "сторож с битом Crocus на crocus — Crocus, хотя путь ведёт в datagroup",
-    function()
-      local target = setup()
-      local file = ROOT .. "/ics_ua97/bk/both_PRC.sql"
-      local dbs, how = target.resolve_databases(file, conn("crocus_dev"), CONNS)
-      eq({ "Crocus" }, dbs)
-      eq("usBases 0xb000000", how)
-      eq({ "datagroup", "ics_ua97" }, (target.resolve_databases(file, conn("dgsql_dev"), CONNS)))
-    end
-  )
+  it("реестр usBases читается с сервера, куда едет файл", function()
+    local target, _, log = setup()
+    local dbs = target.resolve_databases(ROOT .. "/Crocus/copied_PRC.sql", conn("crocus_dev"), CONNS)
+    -- чужой сторож, скопированный из ics_ua97: на crocus его баз нет — решает путь
+    eq({ "Crocus" }, dbs)
+    local registry = vim.tbl_filter(function(q)
+      return q:find("usBases", 1, true) ~= nil
+    end, log.queries)
+    eq(1, #registry)
+    t.truthy(registry[1]:find("^crocus/icsMaster"), "реестр с crocus: " .. registry[1])
+  end)
+  it("сторож с битом Crocus на crocus — Crocus, хотя путь ведёт в datagroup", function()
+    local target = setup()
+    local file = ROOT .. "/ics_ua97/bk/both_PRC.sql"
+    local dbs, how = target.resolve_databases(file, conn("crocus_dev"), CONNS)
+    eq({ "Crocus" }, dbs)
+    eq("usBases 0xb000000", how)
+    eq({ "datagroup", "ics_ua97" }, (target.resolve_databases(file, conn("dgsql_dev"), CONNS)))
+  end)
   it("DataGroupWebService/Crocus/** — Crocus", function()
     local target = setup()
     local file = ROOT .. "/DataGroupWebService/Crocus/w_PRC.sql"
@@ -498,21 +495,18 @@ describe("сервер не ответил — это не «базы нет»",
     vim.cmd("SqlCacheClear")
     eq({ "datagroup", "ics_ua97" }, (target.resolve_databases(ROOT .. "/ics_ua97/g_PRC.sql", conn("dgsql_dev"), CONNS)))
   end)
-  it(
-    "ошибка не кэшируется, но несколько секунд помнится",
-    function()
-      local target, servers, log = flaky({ dgsql = "timeout" })
-      local file = ROOT .. "/ics_ua97/a_PRC.sql"
-      target.resolve_databases(file, conn("dgsql_dev"), CONNS)
-      servers.dgsql.down = nil
-      local _, how = target.resolve_databases(file, conn("dgsql_dev"), CONNS)
-      eq(SILENT, how)
-      eq(1, #log.queries, "повторного тайм-аута не ждём")
-      target.setup()
-      vim.cmd("SqlCacheClear")
-      eq({ "ics_ua97" }, (target.resolve_databases(file, conn("dgsql_dev"), CONNS)))
-    end
-  )
+  it("ошибка не кэшируется, но несколько секунд помнится", function()
+    local target, servers, log = flaky({ dgsql = "timeout" })
+    local file = ROOT .. "/ics_ua97/a_PRC.sql"
+    target.resolve_databases(file, conn("dgsql_dev"), CONNS)
+    servers.dgsql.down = nil
+    local _, how = target.resolve_databases(file, conn("dgsql_dev"), CONNS)
+    eq(SILENT, how)
+    eq(1, #log.queries, "повторного тайм-аута не ждём")
+    target.setup()
+    vim.cmd("SqlCacheClear")
+    eq({ "ics_ua97" }, (target.resolve_databases(file, conn("dgsql_dev"), CONNS)))
+  end)
   it("по истечении срока — новый запрос", function()
     local target, servers = flaky({ dgsql = "timeout" })
     target.failure_ttl = 0
@@ -521,15 +515,18 @@ describe("сервер не ответил — это не «базы нет»",
     servers.dgsql.down = nil
     eq({ "ics_ua97" }, (target.resolve_databases(file, conn("dgsql_dev"), CONNS)))
   end)
-  it("один из dev-серверов молчит — подключение не угадывается", function()
-    local target = flaky({ crocus = "timeout" })
-    local chosen, why = target.resolve_connection(PLAIN .. "/DEV_NEW/x_PRC.sql", CONNS)
-    eq(nil, chosen)
-    eq("crocus_dev не ответил: timeout", why)
-    local resolved, reason = target.resolve(PLAIN .. "/DEV_NEW/x_PRC.sql", CONNS)
-    eq(nil, resolved)
-    eq(why, reason)
-  end)
+  it(
+    "один из dev-серверов молчит — подключение не угадывается",
+    function()
+      local target = flaky({ crocus = "timeout" })
+      local chosen, why = target.resolve_connection(PLAIN .. "/DEV_NEW/x_PRC.sql", CONNS)
+      eq(nil, chosen)
+      eq("crocus_dev не ответил: timeout", why)
+      local resolved, reason = target.resolve(PLAIN .. "/DEV_NEW/x_PRC.sql", CONNS)
+      eq(nil, resolved)
+      eq(why, reason)
+    end
+  )
   it("pick: причина и вопрос, какое подключение", function()
     local target, _, log, sql = flaky({ crocus = "timeout" })
     local asked
@@ -541,22 +538,18 @@ describe("сервер не ответил — это не «базы нет»",
     eq(true, asked)
     eq("crocus_dev не ответил: timeout", log.notes[1].msg)
   end)
-  it(
-    "pick: сервер молчит — сообщение, а не база из URL",
-    function()
-      local target, _, log = flaky({ dgsql = "timeout" })
-      local called
-      target.pick({ file = ROOT .. "/ics_ua97/a_PRC.sql", url_fallback = true }, function()
-        called = true
-      end)
-      eq(nil, called)
-      eq({ { msg = SILENT, level = vim.log.levels.ERROR } }, log.notes)
-    end
-  )
+  it("pick: сервер молчит — сообщение, а не база из URL", function()
+    local target, _, log = flaky({ dgsql = "timeout" })
+    local called
+    target.pick({ file = ROOT .. "/ics_ua97/a_PRC.sql", url_fallback = true }, function()
+      called = true
+    end)
+    eq(nil, called)
+    eq({ { msg = SILENT, level = vim.log.levels.ERROR } }, log.notes)
+  end)
   it("другие серверы: неизвестно, есть ли там объект, — отказ", function()
     local target = flaky({ crocus = "timeout" })
-    local also, why =
-      target.other_servers(ROOT .. "/icsMaster/f_PRC.sql", conn("dgsql_dev"), { "icsMaster" }, CONNS)
+    local also, why = target.other_servers(ROOT .. "/icsMaster/f_PRC.sql", conn("dgsql_dev"), { "icsMaster" }, CONNS)
     eq(nil, also)
     t.truthy(why:find("^crocus_dev не ответил: timeout"), why)
     t.truthy(why:find(":SqlDeploy!", 1, true), why)
