@@ -83,7 +83,7 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   exception: they go to one server only, even with `-- master` — a one-off data
   or schema change, run twice, is a second change nobody asked for. In a persistent query
   (`<leader>dt`) the connection and database come from its `b:sqlctx` (the
-  `-- sqlquery:` line), not from the rules: the file lives outside any repo,
+  `-- sqlquery:` line), not from the rules: the file is in no database folder,
   and the rules would just ask.
 - `plugins-local/mssql/lua/mssql/object.lua` — `:SqlDef` (`K`), `:SqlRows` (`<leader>dr`),
   `:SqlEnum` (`<leader>de`), `:SqlUsages` (`<leader>du`), `:SqlFile` (`gf`):
@@ -101,8 +101,17 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   buffer bound to the connection and database of the current file, a new
   persistent one every time, opened in the current
   window (from a result window — in the window the result came from, not over
-  the result) — a file `stdpath("data")/sqlquery/conn@db.sql` (`conn@db~N.sql` when
-  taken; older ones are reopened by name, `:SqlQueryFile <Tab>`) whose first line
+  the result) — a file `conn@db.sql` (`conn@db~N.sql` when
+  taken; older ones are reopened by name, `:SqlQueryFile <Tab>`) in
+  `.claude/scratchpad/sqlquery/` of the current file's repo (of the working
+  directory's when the buffer has no file), so that Claude working in that repo
+  can read it. Only if `.claude/scratchpad` already exists — it is what the
+  repo's `.gitignore` lists; otherwise, and for a file outside any repo, in
+  `stdpath("data")/sqlquery/` (`mssql.query.dir`). Names and the daily cleanup
+  below cover the current repo's folder, the working directory's and the common
+  one, not other repos; a name found in several opens from the first. Renaming
+  keeps the folder. Both linters skip query buffers (`b:sqlquery`) unless asked
+  with `:SqlLint` / `:SqlLintStd`: git sees such a file as all new. Its first line
   `-- sqlquery: conn/db` holds the binding (re-read on
   `BufReadPost`/`BufWritePost`, so it survives restarts and sessions; opening
   one does not touch the server — see `mssql.complete` below);

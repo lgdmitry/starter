@@ -93,6 +93,20 @@ describe("std.run: проверка скрипта на сетевом диск�
     end
   end
 
+  it("после записи — всё, кроме запросов mssql", function()
+    with_fakes(function(f)
+      std.setup()
+      local query = f.buffer("std_q.sql")
+      vim.b[query].sqlquery = "file"
+      vim.api.nvim_exec_autocmds("BufWritePost", { buffer = query, group = "sqllint_std" })
+      eq(0, #f.stats)
+      vim.api.nvim_exec_autocmds("BufWritePost", { buffer = f.buffer("std_a.sql"), group = "sqllint_std" })
+      eq(1, #f.stats)
+      f.answer(false)
+      vim.api.nvim_create_augroup("sqllint_std", { clear = true })
+    end)
+  end)
+
   it("скрипт запускается только после ответа диска", function()
     with_fakes(function(f)
       std.run(f.buffer("std_a.sql"))

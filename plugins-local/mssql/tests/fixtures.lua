@@ -135,6 +135,9 @@ function M.setup()
   local swap = vim.fs.normalize(vim.fn.tempname())
   vim.fn.mkdir(swap, "p")
   vim.o.directory = swap .. "//"
+  -- папка запросов ищется и по рабочей папке: из настоящего репозитория чистка в спеках
+  -- стёрла бы настоящие запросы
+  vim.cmd.cd(vim.fn.fnameescape(M.ROOT))
   vim.cmd("silent edit! " .. vim.fn.fnameescape(M.FILE))
   local sql = t.fresh()
   local log = t.stub_sql(sql, M.SERVERS, M.CONNS)

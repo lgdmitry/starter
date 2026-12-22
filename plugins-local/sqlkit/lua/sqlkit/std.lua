@@ -149,7 +149,10 @@ function M.setup()
     pattern = "*.sql",
     desc = "lint_sql.py после записи",
     callback = function(ev)
-      M.run(ev.buf)
+      -- разовый запрос mssql — не код репозитория (см. lint_edited в sqlkit.lint)
+      if not vim.b[ev.buf].sqlquery then
+        M.run(ev.buf)
+      end
     end,
   })
 end

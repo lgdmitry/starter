@@ -706,3 +706,147 @@ describe("несколько курсоров", function()
     t.truthy(ids[1] and ids[1] == ids[2], "постоянный id")
   end)
 end)
+
+describe("папка запросов в репозитории", function()
+  local AUTO = "dgsql_dev@ics_ua97"
+
+  ---Репозиторий со scratchpad; скобки в имени — чтобы путь не поняли как шаблон.
+  local function scratch_repo(name)
+    local root = t.repo({
+      name = name or "scratch[1]",
+      files = {
+        ["ics_ua97/a_PRC.sql"] = "select 1",
+        [".claude/scratchpad/dgsql_dev@datagroup.sql"] = "-- не запрос: лежит рядом с папкой",
+      },
+    })
+    return root, root .. "/.claude/scratchpad/sqlquery"
+  end
+
+  local function open(path)
+    vim.cmd("silent edit " .. vim.fn.fnameescape(path))
+  end
+
+  local function current()
+    return vim.fs.normalize(vim.api.nvim_buf_get_name(0))
+  end
+
+  local function new_query(q, args)
+    answer({ "dgsql_dev", "ics_ua97" })
+    q.open_file({ args = args or "", bang = true })
+  end
+
+  local function put(dir, name, old)
+    vim.fn.mkdir(dir, "p")
+    local path = dir .. "/" .. name .. ".sql"
+    vim.fn.writefile({ "-- sqlquery: dgsql_dev/datagroup", "" }, path)
+    if old then
+      local time = os.time() - 86400 * 2
+      vim.uv.fs_utime(path, time, time)
+    end
+    return path
+  end
+
+  it("файл в репозитории — запрос там же и привязан", function()
+    local q = setup()
+    local root, dir = scratch_repo()
+    open(root .. "/ics_ua97/a_PRC.sql")
+    new_query(q)
+    eq(dir .. "/" .. AUTO .. ".sql", current())
+    eq("file", vim.b.sqlquery)
+    eq({ conn = "dgsql_dev", db = "ics_ua97", file = "" }, vim.b.sqlctx)
+    -- из самого запроса — в ту же папку
+    q.open_file({ args = "", bang = false })
+    eq(dir .. "/" .. AUTO .. "~2.sql", current())
+    eq(0, vim.fn.isdirectory(q.dir), "общая не заводится")
+  end)
+
+  it("без scratchpad и вне репозитория — в общую папку", function()
+    local q = setup()
+    local root = scratch_repo()
+    vim.cmd.cd(vim.fn.fnameescape(root))
+    open(FILE)
+    new_query(q)
+    eq(q.dir .. "/" .. AUTO .. ".sql", current())
+    eq(0, vim.fn.isdirectory(F.ROOT .. "/.claude/scratchpad"), "scratchpad сами не создаём")
+    open(vim.fs.normalize(vim.fn.tempname()) .. ".sql")
+    new_query(q)
+    eq(q.dir .. "/" .. AUTO .. "~2.sql", current())
+  end)
+
+  it("буфер без файла — по рабочей папке", function()
+    local q = setup()
+    local root, dir = scratch_repo()
+    vim.cmd.cd(vim.fn.fnameescape(root))
+    vim.cmd("enew")
+    new_query(q)
+    eq(dir .. "/" .. AUTO .. ".sql", current())
+  end)
+
+  it(":SqlConn и q переименовывают, не меняя папки", function()
+    local q = setup()
+    local root, dir = scratch_repo()
+    open(root .. "/ics_ua97/a_PRC.sql")
+    new_query(q)
+    vim.api.nvim_buf_set_lines(0, 1, -1, false, { "select * from Orders" })
+    answer({ "crocus_dev", "Crocus" })
+    q.switch()
+    eq(dir .. "/crocus_dev@Crocus.sql", current())
+    vim.fn.maparg("q", "n", false, true).callback()
+    eq(1, vim.fn.filereadable(dir .. "/crocus_dev@Crocus~Orders.sql"))
+    eq(0, vim.fn.isdirectory(q.dir))
+  end)
+
+  it("имена — из своей папки и общей, открывается своя", function()
+    local q = setup()
+    local root, dir = scratch_repo()
+    put(q.dir, "common")
+    put(q.dir, "both")
+    put(dir, "both")
+    put(dir, "own")
+    eq({ "both", "common" }, q.names(), "из другого репозитория — только общие")
+    open(root .. "/ics_ua97/a_PRC.sql")
+    eq({ "both", "common", "own" }, q.names())
+    q.open_file({ args = "both", bang = false })
+    eq(dir .. "/both.sql", current())
+    q.open_file({ args = "common", bang = false })
+    eq(q.dir .. "/common.sql", current())
+  end)
+
+  it(
+    "prune чистит папку репозитория, не трогая ни соседей, ни чужой репозиторий",
+    function()
+      local q = setup()
+      local root, dir = scratch_repo()
+      local _, other = scratch_repo("other")
+      local beside = put(root .. "/.claude/scratchpad", "dgsql_dev@datagroup", true)
+      local foreign = put(other, "dgsql_dev@datagroup", true)
+      local stale = put(dir, "dgsql_dev@datagroup", true)
+      local mine = put(dir, "my", true)
+      local common = put(q.dir, "dgsql_dev@datagroup~2", true)
+      vim.cmd.cd(vim.fn.fnameescape(root))
+      vim.cmd("enew")
+      q.prune()
+      local function left(path)
+        return vim.fn.filereadable(path) == 1
+      end
+      eq({ beside = true, foreign = true, stale = false, mine = true, common = false }, {
+        beside = left(beside),
+        foreign = left(foreign),
+        stale = left(stale),
+        mine = left(mine),
+        common = left(common),
+      })
+    end
+  )
+
+  it(
+    "запрос другого репозитория (из сессии) тоже привязывается",
+    function()
+      setup()
+      local _, dir = scratch_repo()
+      open(put(dir, "own"))
+      eq("file", vim.b.sqlquery)
+      eq("datagroup", vim.b.sqlctx.db)
+    end
+  )
+end)

@@ -1,8 +1,8 @@
 -- :SqlQueryFile / :SqlConn — файл запроса рядом с процедурой и его подключение.
 -- Выполнение (:SqlRun) — в mssql.sections, выгрузка — в mssql.export.
 --
--- Запрос — постоянный (b:sqlquery = "file"): файл в M.dir, он переживает перезапуск и
--- сессии. Подключение записано в нём первой строкой (`-- sqlquery: conn/db`) — b:sqlctx
+-- Запрос — постоянный (b:sqlquery = "file"): файл в .claude/scratchpad/sqlquery текущего
+-- репозитория, а без неё — в M.dir (см. home_dir); он переживает перезапуск и сессии. Подключение записано в нём первой строкой (`-- sqlquery: conn/db`) — b:sqlctx
 -- в файле не сохранишь, а строку видно, её можно поправить руками (после :w она
 -- перечитывается), и файл при копировании уносит её с собой. Имя файла — `conn@db.sql`
 -- (`~N` при совпадении), :SqlConn переименовывает файл вслед за подключением, q
@@ -31,9 +31,15 @@ local sections = require("mssql.sections")
 
 local M = {}
 
----Где лежат постоянные запросы. Не в репозитории: там им пришлось бы жить в .gitignore
----каждого проекта, а запрос к dev-базе к коду проекта не относится.
+---Общая папка постоянных запросов — для всего, что не в репозитории со своей (REPO_DIR).
 M.dir = vim.fs.normalize(vim.fn.stdpath("data")) .. "/sqlquery"
+
+---Папка для разового в репозитории: она уже есть и уже в .gitignore, и запрос там видит
+---Claude, работающий в этом репозитории. Сами её не создаём: нет её — нет и .gitignore, и
+---запросы попали бы в git status.
+local SCRATCHPAD = "/.claude/scratchpad"
+---Запросы — в своей подпапке: чистка (M.prune) не должна видеть чужие файлы рядом.
+local REPO_DIR = SCRATCHPAD .. "/sqlquery"
 
 ---Где persistence.nvim держит сессии (его умолчание): запрос, открытый в сессии другого
 ---проекта, чистка тоже считает открытым.
@@ -43,12 +49,63 @@ local notify = sql.notifier("SqlQuery")
 
 local HEADER = target.HEADER
 
+---Папка запросов репозитория, где лежит path; nil — не репозиторий или без scratchpad.
+---@return string?
+local function repo_dir(path)
+  local root = vim.fs.root(path, ".git")
+  root = root and vim.fs.normalize(root)
+  if root and vim.fn.isdirectory(root .. SCRATCHPAD) == 1 then
+    return root .. REPO_DIR
+  end
+end
+
+---Куда заводить запрос из текущего буфера: в репозиторий его файла, а нет файла (пустой
+---буфер, окно ответа, проводник) — в репозиторий рабочей папки. Файл вне репозитория —
+---в общую: рабочая папка о нём ничего не говорит.
+local function home_dir()
+  local file = (vim.b.sqlctx or {}).file or ""
+  if file == "" and vim.bo.buftype == "" then
+    file = vim.api.nvim_buf_get_name(0)
+  end
+  return repo_dir(file ~= "" and file or vim.uv.cwd()) or M.dir
+end
+
+---Папки, где ищут и чистят запросы: своя для буфера, рабочей папки и общая. Другие
+---репозитории не смотрим: их список неоткуда взять, а их запросы здесь не нужны.
+---@return string[]
+local function dirs()
+  local out, seen = {}, {}
+  for _, dir in ipairs({ home_dir(), repo_dir(vim.uv.cwd()) or M.dir, M.dir }) do
+    if not seen[dir:lower()] then
+      seen[dir:lower()] = true
+      out[#out + 1] = dir
+    end
+  end
+  return out
+end
+
+---Файлы запросов всех dirs().
+---@return string[]
+local function query_files()
+  local out = {}
+  for _, dir in ipairs(dirs()) do
+    -- не glob(): скобки в пути репозитория он понял бы как шаблон
+    for name, kind in vim.fs.dir(dir) do
+      if kind == "file" and name:lower():match("%.sql$") then
+        out[#out + 1] = dir .. "/" .. name
+      end
+    end
+  end
+  return out
+end
+
 ---Постоянный ли это запрос — по пути, а не по b:sqlquery: вызывается из BufReadPost,
----когда переменных у буфера ещё нет.
+---когда переменных у буфера ещё нет. Репозиторий — любой, не только текущий: запрос
+---соседнего мог прийти из сессии.
 function M.is_query_file(path)
   path = vim.fs.normalize(path):lower()
   local dir = M.dir:lower() .. "/"
-  return path:sub(1, #dir) == dir and path:match("%.sql$") ~= nil
+  return path:match("%.sql$") ~= nil and (path:sub(1, #dir) == dir or path:find(REPO_DIR .. "/", 1, true) ~= nil)
 end
 
 ---Часть до `@` в имени, похожем на автоматическое (`conn@db`, `conn@db~…`); nil — не похоже.
@@ -128,10 +185,10 @@ function M.is_empty(lines)
   return true
 end
 
----Путь постоянного запроса к паре. self — сам переименовываемый файл: его имя не занято.
----slug — метка после `~`.
-local function auto_path(conn, database, self, slug)
-  local base = ("%s/%s@%s"):format(M.dir, conn, database) .. (slug and "~" .. slug or "")
+---Путь постоянного запроса к паре в папке dir. self — сам переименовываемый файл: его имя
+---не занято. slug — метка после `~`.
+local function auto_path(dir, conn, database, self, slug)
+  local base = ("%s/%s@%s"):format(dir, conn, database) .. (slug and "~" .. slug or "")
   local path, n = base .. ".sql", 1
   -- диск регистронезависимый: dgsql_dev@Crocus и dgsql_dev@crocus — один файл
   while vim.uv.fs_stat(path) and path:lower() ~= (self or ""):lower() do
@@ -141,12 +198,14 @@ local function auto_path(conn, database, self, slug)
   return path
 end
 
----Имена постоянных запросов (без .sql) — для дополнения и списка.
+---Имена постоянных запросов (без .sql) — для дополнения и списка. Одно имя в двух папках
+---— один раз: откроется всё равно первый (см. M.open_file).
 function M.names(arglead)
-  local out = {}
-  for _, path in ipairs(vim.fn.glob(M.dir .. "/*.sql", false, true)) do
+  local out, seen = {}, {}
+  for _, path in ipairs(query_files()) do
     local name = vim.fn.fnamemodify(path, ":t:r")
-    if name:lower():find((arglead or ""):lower(), 1, true) == 1 then
+    if not seen[name:lower()] and name:lower():find((arglead or ""):lower(), 1, true) == 1 then
+      seen[name:lower()] = true
       out[#out + 1] = name
     end
   end
@@ -173,7 +232,7 @@ local function open_elsewhere()
     end
   end
   -- имя swap — полный путь файла с % вместо разделителей. Отбираем по имени: swapinfo
-  -- читает файл, а чужих swap накапливаются сотни
+  -- читает файл, а чужих swap накапливаются сотни. Папка в репозиториях зовётся так же
   local ours = "%" .. vim.fn.tolower(vim.fs.basename(M.dir)) .. "%"
   for _, swap in ipairs(vim.fn.swapfilelist()) do
     if vim.fn.tolower(vim.fs.basename(swap)):find(ours, 1, true) then
@@ -204,7 +263,7 @@ function M.prune(now)
   -- сессии, swap и подключения (загрузка dadbod, поиск .env) читаем только ради
   -- кандидата и один раз: prune идёт на старте nvim
   local elsewhere, list
-  for _, path in ipairs(vim.fn.glob(M.dir .. "/*.sql", false, true)) do
+  for _, path in ipairs(query_files()) do
     local stat = vim.uv.fs_stat(path)
     local name = vim.fn.fnamemodify(path, ":t:r")
     -- сначала дешёвое: поиск буфера — перебор всех открытых, а файлов в каталоге сотни
@@ -301,7 +360,8 @@ local function bind(buf, conn, database)
   -- буфером, а следующий запуск пошёл бы по старой строке
   local old = vim.fs.normalize(vim.api.nvim_buf_get_name(buf))
   local name = vim.fn.fnamemodify(old, ":t:r")
-  move(buf, is_auto(name) and auto_path(conn.name, database, old, slug_of(name)) or old)
+  -- папка прежняя: запрос переименовывается, а не переезжает
+  move(buf, is_auto(name) and auto_path(vim.fs.dirname(old), conn.name, database, old, slug_of(name)) or old)
 end
 
 ---Клавиши буфера запроса. Только здесь, а не в любом sql-буфере:
@@ -335,7 +395,7 @@ local function map_keys(buf)
       local ctx = vim.b[buf].sqlctx or {}
       local name = vim.fn.fnamemodify(path, ":t:r")
       local slug = is_auto(name) and ctx.conn and ctx.db and M.slug(lines)
-      move(buf, slug and auto_path(ctx.conn, ctx.db, path, slug) or path)
+      move(buf, slug and auto_path(vim.fs.dirname(path), ctx.conn, ctx.db, path, slug) or path)
     end
     -- запрос открыт в текущем окне, а не в своём сплите — окно чужое, его не закрываем,
     -- а уходим на предыдущий буфер; если его нет — в пустой
@@ -415,15 +475,21 @@ function M.open_file(opts)
   if name:find('[/\\:*?"<>|]') then
     return notify("недопустимое имя: " .. name, vim.log.levels.ERROR)
   end
-  if name ~= "" and vim.uv.fs_stat(M.dir .. "/" .. name .. ".sql") then
-    return open_path(M.dir .. "/" .. name .. ".sql")
+  if name ~= "" then
+    for _, dir in ipairs(dirs()) do
+      if vim.uv.fs_stat(dir .. "/" .. name .. ".sql") then
+        return open_path(dir .. "/" .. name .. ".sql")
+      end
+    end
   end
+  -- до выбора: пока он открыт, текущим может стать другой буфер
+  local dir = home_dir()
   -- без имени — всегда новый файл, а не прежний запрос к паре: <leader>dt жмут, чтобы
   -- начать запрос с чистого листа, а старые открываются по имени (:SqlQueryFile <Tab>)
   sections.pick(opts.bang, function(conn, database, file)
-    local path = name ~= "" and (M.dir .. "/" .. name .. ".sql") or auto_path(conn.name, database)
+    local path = name ~= "" and (dir .. "/" .. name .. ".sql") or auto_path(dir, conn.name, database)
     if not vim.uv.fs_stat(path) then
-      vim.fn.mkdir(M.dir, "p")
+      vim.fn.mkdir(dir, "p")
       vim.fn.writefile({ sections.header({ conn = conn.name, db = database }), "" }, path)
     end
     open_path(path)

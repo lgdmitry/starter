@@ -1561,8 +1561,10 @@ function M.setup()
   local group = vim.api.nvim_create_augroup("sqllint", { clear = true })
   -- Сами проверяем только буфер, который уже правили: файл, открытый почитать (или
   -- поднятый сессией), линтер не касается — и не запускает git ls-files на старте nvim.
+  -- Запрос mssql (b:sqlquery) сам не проверяем: он лежит в репозитории неотслеживаемым, то
+  -- есть весь «новый», и разовый select подчёркивался бы целиком. Явный :SqlLint работает.
   local function lint_edited(buf)
-    if not vim.api.nvim_buf_is_valid(buf) then
+    if not vim.api.nvim_buf_is_valid(buf) or vim.b[buf].sqlquery then
       return
     end
     if vim.bo[buf].modified then
