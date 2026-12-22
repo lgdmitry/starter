@@ -198,3 +198,53 @@ describe("deploy: только .sql", function()
     eq({ "dgsql_dev/ics_ua97" }, log.steps)
   end)
 end)
+
+describe("кодировка входа", function()
+  ---Значение -f, с которым уехал файл с такими байтами.
+  local function codepage(bytes)
+    local path = fx.ROOT .. "/ics_ua97/enc_PRC.sql"
+    local f = assert(io.open(path, "wb"))
+    f:write(bytes)
+    f:close()
+    vim.cmd("silent! %bwipeout!")
+    vim.cmd("enew!")
+    local sql = t.fresh()
+    t.stub_sql(sql, fx.SERVERS, fx.CONNS)
+    sql.ensure = function()
+      return true
+    end
+    local seen = "не запускался"
+    sql.sqlcmd = function(_, _, args, on_done)
+      for i, a in ipairs(args) do
+        if a == "-f" then
+          seen = args[i + 1]
+        end
+      end
+      on_done(0, "", false)
+      return {}
+    end
+    require("mssql.deploy").deploy_files({ path })
+    vim.wait(100, function()
+      return false
+    end)
+    os.remove(path)
+    return seen
+  end
+
+  it("utf-8 с BOM и без, чистый ascii и пустой файл — i:65001", function()
+    eq("i:65001", codepage("\239\187\191select 'Привет'"))
+    eq("i:65001", codepage("select 'Привіт, світ'"))
+    eq("i:65001", codepage("select 1"))
+    eq("i:65001", codepage(""))
+  end)
+  it("cp1251 — i:1251, даже если кириллица далеко от начала", function()
+    eq("i:1251", codepage("select '\207\240\232\226\229\242'"))
+    eq("i:1251", codepage(string.rep("-- x\n", 5000) .. "select '\192'"))
+  end)
+  it("utf-16 — o:65001, utf-32 не выкладывается", function()
+    eq("o:65001", codepage("\255\254s\0e\0"))
+    eq("o:65001", codepage("\254\255\0s\0e"))
+    eq("не запускался", codepage("\255\254\0\0s\0\0\0"))
+    eq("не запускался", codepage("\0\0\254\255\0\0\0s"))
+  end)
+end)

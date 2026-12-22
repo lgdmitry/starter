@@ -34,8 +34,10 @@ local M = {}
 
 local notify = sql.notifier("SqlDeploy")
 
----Кодировка входного файла для sqlcmd: файлы в репозиториях — utf-8,
----остаётся распознать по BOM utf-16, который sqlcmd читает сам.
+---Кодировка входного файла для sqlcmd. Почти все файлы репозиториев — utf-8, но
+---встречаются старые в cp1251, и названные utf-8 они приезжали в базу с битой
+---кириллицей. Поэтому без BOM смотрим на байты всего файла: не utf-8 — значит cp1251.
+---utf-16 с BOM sqlcmd читает сам.
 ---@return string? codepage значение для -f; nil — кодировка не поддерживается
 ---@return string? errmsg
 local function input_codepage(path)
@@ -43,7 +45,7 @@ local function input_codepage(path)
   if not f then
     return nil, ferr
   end
-  local bytes = f:read(4) or ""
+  local bytes = f:read("*a") or ""
   f:close()
   local b1, b2, b3, b4 = bytes:byte(1, 4)
   -- UTF-32 проверяем первым: первые два байта UTF-32LE BOM совпадают с UTF-16LE BOM
@@ -57,7 +59,12 @@ local function input_codepage(path)
     -- utf-16 с BOM: вход sqlcmd распознаёт сам, задать остаётся только кодировку вывода
     return "o:65001"
   end
-  return "i:65001"
+  -- BOM важнее проверки: файл сам назвал себя utf-8, и один битый байт не повод читать
+  -- всю кириллицу как cp1251
+  if (b1 == 0xEF and b2 == 0xBB and b3 == 0xBF) or sql.is_utf8(bytes) then
+    return "i:65001"
+  end
+  return "i:1251"
 end
 
 ---Имена подключений шагов без повторов — для заголовка окна с ответом.

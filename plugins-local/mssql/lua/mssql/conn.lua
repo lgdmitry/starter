@@ -72,8 +72,9 @@ function M.read_file(path)
   return text
 end
 
----Строгая проверка UTF-8: отличает вывод sqlcmd в utf-8 от вывода в cp1251.
-local function is_utf8(s)
+---Строгая проверка UTF-8: отличает utf-8 от cp1251 — и в выводе sqlcmd, и в файле,
+---который выкладывают (mssql.deploy).
+function M.is_utf8(s)
   local i, n = 1, #s
   while i <= n do
     local c = s:byte(i)
@@ -103,7 +104,7 @@ end
 ---Вывод sqlcmd. С -f i:65001 он в utf-8, но когда процессу не досталось консоли — а из
 ---nvim не достаётся — sqlcmd игнорирует флаг и пишет в ANSI-кодировке. Смотрим байты.
 function M.output_to_utf8(text)
-  return is_utf8(text) and text or vim.fn.iconv(text, "cp1251", "utf-8")
+  return M.is_utf8(text) and text or vim.fn.iconv(text, "cp1251", "utf-8")
 end
 
 ---Подключения: g:dbs (config.sqldbs) и DB_UI_* из .env рядом с файлом — те же, что
