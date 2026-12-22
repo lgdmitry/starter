@@ -147,3 +147,115 @@ describe(":SqlRows на объекте, которого в базе нет", fu
     t.truthy(log.notes[1].msg:find("не найден в ics_ua97, icsMaster", 1, true), log.notes[1].msg)
   end)
 end)
+
+describe("составные имена", function()
+  ---Курсор на mark-м вхождении needle в строке line, дальше команда; второе подключение —
+  ---к серверу far.
+  local function run(command, line, needle, args)
+    local obj, log, queries = server(function()
+      return 0, "text"
+    end)
+    local sql = require("mssql.conn")
+    sql.connections = function()
+      return vim.list_extend(vim.deepcopy(CONNS), { { name = "far_dev", url = "sqlserver://FarHost/fardb" } })
+    end
+    if line then
+      -- строку меняем в чистом буфере, но имя файла оставляем: по нему ищут репозиторий
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, { line })
+      vim.api.nvim_win_set_cursor(0, { 1, assert(line:find(needle, 1, true)) - 1 })
+    end
+    obj[command]({ fargs = args or {}, args = args and args[1] or "" })
+    vim.wait(200, function()
+      return #queries > 0 or #log.notes > 0
+    end)
+    return queries, log
+  end
+
+  ---Что ушло в object_id и в какую базу.
+  local function described(line, needle, args)
+    local q = run("define", line, needle, args)[1]
+    return q and { q.query:match("object_id%(N'(.-)'%);"), q.db }
+  end
+
+  it(
+    "точки и пробелы в скобках, курсор на любой части и внутри скобок",
+    function()
+      local line = "select * from dbo.[a.b c] x"
+      for _, needle in ipairs({ "dbo", ".[", "[a", "b c", "c]", "] x" }) do
+        eq({ "[dbo].[a.b c]", "ics_ua97" }, described(line, needle), needle)
+      end
+    end
+  )
+  it("имена в кавычках и ]] внутри скобок", function()
+    eq({ "[dbo].[my x]", "ics_ua97" }, described('exec "dbo"."my x"', "my x"))
+    eq({ "[a]]b]", "ics_ua97" }, described("select [a]]b] from t", "b]"))
+  end)
+  it("база..объект — база своя, схема пропущена", function()
+    eq({ "[t x]", "my db" }, described("select * from [my db]..[t x]", "t x"))
+    eq({ "[t]", "icsMaster" }, described("select * from icsMaster..t", "icsMaster"))
+  end)
+  it("скобки в литералах имя не захватывают", function()
+    eq({ "[dbo].[x]", "ics_ua97" }, described("set @s = '[' + dbo.x + ']'", "x +"))
+  end)
+  it("аргумент команды разбирается так же", function()
+    eq({ "[dbo].[o''k]", "ics_ua97" }, described(nil, nil, { "dbo.[o'k]" }))
+  end)
+  it("связанный сервер с известным хостом — идём на него", function()
+    local q = run("define", "select * from farhost.db2.dbo.t", "dbo")[1]
+    eq("far_dev", q.conn)
+    eq("db2", q.db)
+    eq("[dbo].[t]", q.query:match("object_id%(N'(.-)'%);"))
+    shown()
+    eq("far_dev", vim.b.sqlctx.conn)
+  end)
+  it(
+    "неизвестный связанный сервер — сообщение, а не одноимённый объект",
+    function()
+      local queries, log = run("define", "select * from [nope].db2.dbo.t", "dbo")
+      eq({}, queries)
+      t.truthy(log.notes[1].msg:find("нет подключения к серверу nope", 1, true), log.notes[1].msg)
+    end
+  )
+  it(
+    "SqlRows со связанного сервера — по полному имени, без проверки",
+    function()
+      local q = run("rows", "select * from [nope].[d b]..t", "d b")[1]
+      eq("srv_dev", q.conn)
+      eq("set nocount on; select top 1000 * from [nope].[d b]..[t];", q.query)
+    end
+  )
+  it("использования — по последней части", function()
+    local obj, _, queries = server(function()
+      return 0, ""
+    end)
+    local seen
+    local sql = require("mssql.conn")
+    sql.run = function(o)
+      seen = table.concat(o.lines, "\n")
+    end
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { "select * from nope.db.dbo.[a.b]" })
+    vim.api.nvim_win_set_cursor(0, { 1, 14 })
+    obj.usages({ args = "", fargs = {} })
+    t.truthy(seen and seen:find("like N'%a.b%'", 1, true), seen)
+    eq({}, queries)
+  end)
+  it("файл — по последней части", function()
+    local obj = server(function()
+      return 0, ""
+    end)
+    local fd, system = package.loaded["snacks.picker.source.files"], vim.system
+    local glob
+    package.loaded["snacks.picker.source.files"] = {
+      get_fd = function()
+        return "fd", {}
+      end,
+    }
+    vim.system = function(args)
+      glob = args[#args - 1]
+    end
+    local ok, err = pcall(obj.file, { fargs = { "db.dbo.[my table]" } })
+    package.loaded["snacks.picker.source.files"], vim.system = fd, system
+    assert(ok, err)
+    eq("my table_*.sql", glob)
+  end)
+end)

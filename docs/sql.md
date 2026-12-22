@@ -72,7 +72,12 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   `:SqlEnum` (`<leader>de`), `:SqlUsages` (`<leader>du`), `:SqlFile` (`gf`):
   inspect an object in the database, find where a name is used, open the
   object's file in the repo. Replaces what SQLTools used to do in Sublime
-  (`desc table` / `desc function` / `show records` / `show enum`).
+  (`desc table` / `desc function` / `show records` / `show enum`). Names are
+  read as `[[database.]schema.]object` with `[…]` / `"…"` parts, `db..object`
+  included; in a four-part name the first part is a linked server: `K` goes to
+  the connection with that host (or says there is none — the same name in the
+  current database is another object), `:SqlRows` selects the full name over
+  the current connection, `gf` and usages take the last part.
 - `plugins-local/mssql/lua/mssql/query.lua` — `:SqlQueryFile [name]`
   (`<leader>dt`; not `<leader>dp` — that is LazyVim's profiler group): a query
   buffer bound to the connection and database of the current file, a new

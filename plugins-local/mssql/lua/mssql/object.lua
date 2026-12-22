@@ -147,29 +147,110 @@ join [%s].sys.schemas s on s.schema_id = o.schema_id
 where sm.definition like N'%%%s%%'
   and o.name <> N'%s']==]
 
----Слово под курсором вместе с точками и скобками: dbo.usBases, [icsMaster].[dbo].[x].
----@return string? name, integer? col колонка, с которой слово начинается
+---Часть имени с позиции i: `имя`, `[имя]` (`]]` внутри — одна `]`) или `"имя"`. Часть в
+---скобках или кавычках, начатая или законченная апострофом, — не имя: это куски литералов
+---из склейки вроде `'[' + name + ']'`.
+---@return string? value, integer? next
+local function name_part(s, i)
+  local open = s:sub(i, i)
+  if open ~= "[" and open ~= '"' then
+    local word = s:match("^[%w_@#%$]+", i)
+    if word then
+      return word, i + #word
+    end
+    return nil
+  end
+  local close, from, pieces = open == "[" and "]" or '"', i + 1, {}
+  while true do
+    local q = s:find(close, from, true)
+    if not q then
+      return nil
+    end
+    pieces[#pieces + 1] = s:sub(from, q - 1)
+    if s:sub(q + 1, q + 1) ~= close then
+      local value = table.concat(pieces)
+      if value:match("^'") or value:match("'$") then
+        return nil
+      end
+      return value, q + 1
+    end
+    pieces[#pieces + 1] = close
+    from = q + 2
+  end
+end
+
+---Имя по частям с позиции i; пустая часть — пропущенная схема (база..объект).
+---@return string[] parts, integer next позиция за именем (i — имени здесь нет)
+local function name_at(s, i)
+  local parts = {}
+  while true do
+    local value, after = name_part(s, i)
+    parts[#parts + 1] = value or ""
+    i = after or i
+    if s:sub(i, i) ~= "." then
+      return parts, i
+    end
+    i = i + 1
+  end
+end
+
+---Имя под курсором как записано, вместе с точками и скобками: dbo.usBases,
+---[icsMaster].[dbo].[x], база..[имя с пробелом]. Строка читается по именам с начала —
+---только так видно, что курсор внутри скобок.
+---@return string? name, integer? col колонка, с которой имя начинается
 local function object_under_cursor()
   local line = vim.api.nvim_get_current_line()
   local col = vim.api.nvim_win_get_cursor(0)[2] + 1
-  local function part(i)
-    return line:sub(i, i):match("[%w_@#%$%.%[%]]") ~= nil
+  local i = 1
+  while i <= #line and i <= col do
+    local _, after = name_at(line, i)
+    if col < after then
+      local name = line:sub(i, after - 1):gsub("^%.+", ""):gsub("%.+$", "")
+      if name == "" then
+        return nil
+      end
+      return name, i
+    end
+    i = math.max(after, i + 1)
   end
-  if col > #line or not part(col) then
+end
+
+---Разбирает [[[сервер.]база.]схема.]объект.
+---@return { server: string?, database: string?, object: string, full: string, last: string }?
+---object — схема и объект в скобках, full — имя целиком (так выбирают со связанного
+---сервера), last — сам объект без скобок (так называется его файл)
+local function split_name(name)
+  local parts, after = name_at(name, 1)
+  if after <= #name then
     return nil
   end
-  local s, e = col, col
-  while s > 1 and part(s - 1) do
-    s = s - 1
+  while parts[1] == "" do
+    table.remove(parts, 1)
   end
-  while e < #line and part(e + 1) do
-    e = e + 1
+  while parts[#parts] == "" do
+    table.remove(parts)
   end
-  local name = line:sub(s, e):gsub("^%.+", ""):gsub("%.+$", "")
-  if name == "" then
+  local n = #parts
+  if n == 0 or n > 4 then
     return nil
   end
-  return name, s
+  -- в скобках, чтобы не спотыкаться об имена вроде dbo.[Order]
+  local quoted = vim.tbl_map(function(p)
+    return p ~= "" and ("[" .. p:gsub("%]", "]]") .. "]") or ""
+  end, parts)
+  local database = n > 2 and parts[n - 2] or nil
+  return {
+    server = n == 4 and parts[1] or nil,
+    database = database ~= "" and database or nil,
+    object = table.concat(
+      vim.tbl_filter(function(p)
+        return p ~= ""
+      end, vim.list_slice(quoted, math.max(1, n - 1))),
+      "."
+    ),
+    full = table.concat(quoted, "."),
+    last = parts[n],
+  }
 end
 
 ---Строки выделения как есть, если команда вызвана из визуального режима.
@@ -193,7 +274,9 @@ local function selected_text()
     return nil
   end
   -- из "dbo.usBases u" берём только имя: выделяют обычно вместе с алиасом
-  return vim.trim(table.concat(lines, " ")):match("^[%w_@#%$%.%[%]]+")
+  local text = vim.trim(table.concat(lines, " "))
+  local _, after = name_at(text, 1)
+  return after > 1 and text:sub(1, after - 1) or nil
 end
 
 ---Имя из аргумента команды, из выделения или из-под курсора.
@@ -227,26 +310,31 @@ local function message_context(col)
   return before:match("%f[%w_]raiserror%s*%(?$") ~= nil or before:match("%f[%w_]throw$") ~= nil
 end
 
----Разбирает [база].[схема].[объект]: базу отдаёт отдельно, остальное — в скобках,
----чтобы не спотыкаться об имена вроде dbo.[Order].
----@return string? database, string object
-local function split_name(name)
-  local parts = {}
-  for _, p in ipairs(vim.split(name, ".", { plain = true })) do
-    parts[#parts + 1] = (p:gsub("^%[", ""):gsub("%]$", ""))
+---Строка для литерала T-SQL: апострофы удвоены.
+local function literal(s)
+  return (s:gsub("'", "''"))
+end
+
+---split_name с сообщением о том, что имя не разобралось.
+local function parse_object(name)
+  local parsed = split_name(name)
+  if not parsed then
+    notify("не разобрал имя объекта: " .. name, vim.log.levels.ERROR)
   end
-  local database
-  if #parts > 2 then
-    database = parts[1]
-    table.remove(parts, 1)
+  return parsed
+end
+
+---Подключение, чей хост — этот связанный сервер; из нескольких — то, где уже смотрим.
+local function linked_connection(file, server, current)
+  local wanted = server:lower()
+  if sql.host(current):lower() == wanted then
+    return current
   end
-  local quoted = {}
-  for _, p in ipairs(parts) do
-    if p ~= "" then
-      quoted[#quoted + 1] = "[" .. p .. "]"
+  for _, c in ipairs(sql.connections(file)) do
+    if sql.host(c):lower() == wanted then
+      return c
     end
   end
-  return database, table.concat(quoted, ".")
 end
 
 ---Откуда смотреть: в окне с ответом и в буфере запроса — то же подключение и база,
@@ -369,13 +457,31 @@ function M.define(opts)
       end
       return lookup(first, 1)
     end
-    local db, object = split_name(name)
+    local parsed = parse_object(name)
+    if not parsed then
+      return
+    end
+    if parsed.server then
+      -- код объекта берётся только на самом сервере; одноимённый в текущей базе — другой
+      local linked = linked_connection(file, parsed.server, conn)
+      if not linked then
+        return notify(
+          ("%s: нет подключения к серверу %s"):format(parsed.full, parsed.server),
+          vim.log.levels.WARN
+        )
+      end
+      conn = linked
+      local url_db = sql.url_db(conn)
+      if not parsed.database and url_db ~= "" then
+        dbs = { url_db }
+      end
+    end
     lookup({
       conn = conn,
-      dbs = db and { db } or dbs,
+      dbs = parsed.database and { parsed.database } or dbs,
       file = file,
-      title = object,
-      opts = { query = DESCRIBE:format((object:gsub("'", "''"))), trunc = 0 },
+      title = parsed.object,
+      opts = { query = DESCRIBE:format(literal(parsed.object)), trunc = 0 },
     }, 1)
   end)
 end
@@ -388,17 +494,26 @@ function M.rows(opts)
   end
   local limit = (opts.count and opts.count > 0) and opts.count or M.rows_limit
   pick(opts.bang, function(conn, dbs, file)
-    local db, object = split_name(name)
+    local parsed = parse_object(name)
+    if not parsed then
+      return
+    end
+    local object, query = parsed.object, nil
+    if parsed.server then
+      -- связанный сервер — по полному имени через своё подключение и без проверки: object_id
+      -- чужой сервер не видит
+      object, dbs = parsed.full, { dbs[1] }
+      query = ("set nocount on; select top %d * from %s;"):format(limit, object)
+    else
+      dbs = parsed.database and { parsed.database } or dbs
+      query = ROWS:format(literal(object), limit, literal(object))
+    end
     lookup({
       conn = conn,
-      dbs = db and { db } or dbs,
+      dbs = dbs,
       file = file,
       title = object .. " (" .. limit .. ")",
-      opts = {
-        query = ROWS:format((object:gsub("'", "''")), limit, (object:gsub("'", "''"))),
-        width = 8000,
-        trunc = 30,
-      },
+      opts = { query = query, width = 8000, trunc = 30 },
       -- строки — вывод, их место внизу: из бокового окна <leader>dr на таблице в коде
       -- процедуры затирал саму процедуру
       kind = "rows",
@@ -434,7 +549,8 @@ function M.usages(opts)
       text = table.concat(vim.tbl_map(vim.trim, lines), "%")
     else
       local name = object_under_cursor()
-      text = name and name:gsub("[%[%]]", ""):match("[^.]+$")
+      local parsed = name and split_name(name)
+      text = parsed and parsed.last
     end
   end
   if not text or vim.trim(text) == "" then
@@ -492,7 +608,8 @@ function M.file(opts)
     return notify("не понял, какой файл искать", vim.log.levels.ERROR)
   end
   -- в имени файла ни базы, ни схемы: [icsMaster].[dbo].[usBases] -> usBases
-  local object = name:gsub("[%[%]]", ""):match("[%w_@#%$]+$")
+  local parsed = split_name(name)
+  local object = parsed and parsed.last
   if not object then
     return notify("не понял, какой файл искать: " .. name, vim.log.levels.ERROR)
   end
@@ -505,7 +622,8 @@ function M.file(opts)
     file = ""
   end
   local root = vim.fs.normalize((file ~= "" and vim.fs.root(file, ".git")) or vim.fn.getcwd())
-  local glob = object .. "_*.sql"
+  -- метасимволы glob в имени — буквально
+  local glob = object:gsub("[%[%]%*%?{}]", "[%0]") .. "_*.sql"
   -- fd берём тот же, что и пикер: там он уже найден и проверен
   local cmd, args = require("snacks.picker.source.files").get_fd()
   if not cmd then
