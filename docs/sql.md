@@ -287,7 +287,8 @@ of the *target* server — each server has its own registry, and `Crocus` is
 only in crocus's; default's registry is used only when the target has no
 `icsMaster`), otherwise by path rules; files under `Alter/**` take them only
 from their first line (`-- ua` / `master` / `buh` / `crocus` / `dev` / `DUP_Old_Data`,
-comma-separated),
+comma-separated; on a connection other than the one of a `-- sqlquery:` first
+line that line is skipped and the next one counts),
 an unknown name refuses rather than falling back. Without `repo-conventions.json`
 there are fallback rules (dev connection by name/host, database from the first
 path folder or the URL). Login/password always come from the connection with

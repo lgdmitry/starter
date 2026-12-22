@@ -583,3 +583,32 @@ describe("файл в UTF-16", function()
     end)
   end
 end)
+
+describe("Alter/** со строкой цели первой", function()
+  local function file(name, text)
+    local path = ROOT .. "/Alter/Alter_2609/" .. name
+    local f = assert(io.open(path, "wb"))
+    f:write(text)
+    f:close()
+    return path
+  end
+
+  it(
+    "на другом подключении база берётся из следующей строки, BOM не мешает",
+    function()
+      local target = setup()
+      local path =
+        file("moved.sql", "\239\187\191-- sqlquery: dgsql_dev/icsMaster\r\n\239\187\191-- master\r\nselect 1")
+      eq({ "icsMaster" }, (target.resolve_databases(path, conn("crocus_dev"), CONNS)))
+      os.remove(path)
+    end
+  )
+  it("базы нет и там — отказ, а не угаданная база", function()
+    local target = setup()
+    local path = file("bare.sql", "-- sqlquery: dgsql_dev/icsMaster\nselect 1")
+    local dbs, how = target.resolve_databases(path, conn("crocus_dev"), CONNS)
+    eq({}, dbs)
+    t.truthy(how:find("первой строкой Alter-файла", 1, true), how)
+    os.remove(path)
+  end)
+end)

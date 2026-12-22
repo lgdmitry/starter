@@ -393,7 +393,13 @@ local function alter_rule(file)
   if not (rel and rel:match("^alter/")) then
     return nil
   end
-  local line = sql.strip_bom(sql.read_file(file)):match("^[^\r\n]*")
+  local text = sql.strip_bom(sql.read_file(file))
+  local line = text:match("^[^\r\n]*")
+  -- строку цели <leader>ds вставляет над базой; сюда доходит только чужое подключение,
+  -- а для него этой строки как будто нет
+  if line:match(M.HEADER) then
+    line = sql.strip_bom(text:match("^[^\n]*\n([^\r\n]*)") or "")
+  end
   local names = line:match("^%s*%-%-(.*)$")
   if not names then
     return false, ALTER_HINT
