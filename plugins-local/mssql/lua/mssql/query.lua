@@ -792,46 +792,71 @@ local function join_answers(parts)
   return table.concat(out, "\n")
 end
 
----Выполнить секции по очереди, каждую на своём подключении, и показать ответы одним
----окном. По очереди, а не разом: крутилка одна, и <leader>dc обрывает цепочку целиком
----(после отмены колбэк sql.run не зовётся, и следующая секция не стартует).
-local function run_sections(sections, file)
-  local answers, origin = {}, sqlwin.origin()
+---Выполнить части по очереди, каждую на своём подключении. По очереди, а не разом:
+---крутилка одна, и <leader>dc обрывает цепочку целиком (после отмены колбэк sql.run не
+---зовётся, и следующая часть не стартует).
+---request(part, i) — параметры sql.run без подключения и базы. answered(code, part,
+---answers) зовётся после каждой части; false — дальше не идти. finished(answers) — все
+---части выполнены.
+---@param parts { conn: table, db: string, lines: string[] }[]
+local function run_parts(parts, request, answered, finished)
+  local answers = {}
   local function step(i)
-    local s = sections[i]
-    if not s then
-      local first = sections[1]
-      return sqlwin.show({
-        kind = "query",
-        title = ("запрос @ %d секций"):format(#sections),
-        text = join_answers(answers),
-        ctx = { file = file, conn = first.conn.name, db = first.db },
-        filetype = "",
-        bottom = true,
-        origin = origin,
-      })
+    local part = parts[i]
+    if not part then
+      return finished(answers)
     end
-    sql.run({
-      conn = s.conn,
-      db = s.db,
-      lines = s.lines,
-      opts = { width = 8000, trunc = M.column_width },
-      progress = ("выполняется на %s/%s (%d из %d)… (<leader>dc — отменить)"):format(
-        s.conn.name,
-        s.db,
-        i,
-        #sections
-      ),
-      title = "SqlQuery",
-    }, function(code, text)
-      if code ~= 0 then
-        notify(("sqlcmd вернул %d (%s/%s)"):format(code, s.conn.name, s.db), vim.log.levels.ERROR)
+    local params = request(part, i)
+    params.conn, params.db = part.conn, part.db
+    sql.run(params, function(code, text)
+      answers[#answers + 1] = { conn = part.conn, db = part.db, text = text }
+      if answered(code, part, answers) ~= false then
+        step(i + 1)
       end
-      answers[#answers + 1] = { conn = s.conn, db = s.db, text = text }
-      step(i + 1)
     end)
   end
   step(1)
+end
+
+---Выполнить части и показать ответы одним окном — :SqlRun. Ошибка sqlcmd не
+---останавливает: о ней сообщаем и идём дальше. sectioned — части пришли из секций: тогда
+---ответы под заголовками, даже если от выделения осталась одна.
+local function run_and_show(parts, file, sectioned)
+  local origin = sqlwin.origin()
+  run_parts(parts, function(part, i)
+    local progress = sectioned
+        and ("выполняется на %s/%s (%d из %d)… (<leader>dc — отменить)"):format(
+          part.conn.name,
+          part.db,
+          i,
+          #parts
+        )
+      or ("выполняется на %s/%s… (<leader>dc — отменить)"):format(part.conn.name, part.db)
+    return {
+      lines = part.lines,
+      opts = { width = 8000, trunc = M.column_width },
+      -- не разовое уведомление, а живущее до ответа: запрос может думать десятки
+      -- секунд, и всё это время единственный признак работы — эта крутилка
+      progress = progress,
+      title = "SqlQuery",
+    }
+  end, function(code, part)
+    if code ~= 0 then
+      notify(("sqlcmd вернул %d (%s/%s)"):format(code, part.conn.name, part.db), vim.log.levels.ERROR)
+    end
+  end, function(answers)
+    local first = parts[1]
+    sqlwin.show({
+      kind = "query",
+      title = sectioned and ("запрос @ %d секций"):format(#parts)
+        or ("запрос @ %s/%s"):format(first.conn.name, first.db),
+      text = sectioned and join_answers(answers) or answers[1].text,
+      ctx = { file = file, conn = first.conn.name, db = first.db },
+      filetype = "",
+      bottom = true,
+      origin = origin,
+    })
+  end)
 end
 
 ---Файл, по которому ищут подключения секций: у окна и запроса — из b:sqlctx.
@@ -858,36 +883,7 @@ function M.run(opts)
 
   local req = { all = all, line1 = line1, line2 = line2, text = text, bang = opts.bang }
   req.file, req.pick = source_file(), pick
-  resolve_parts(req, function(parts, file, sectioned)
-    if sectioned then
-      return run_sections(parts, file)
-    end
-    local conn, database = parts[1].conn, parts[1].db
-    local origin = sqlwin.origin()
-    sql.run({
-      conn = conn,
-      db = database,
-      lines = parts[1].lines,
-      opts = { width = 8000, trunc = M.column_width },
-      -- не разовое уведомление, а живущее до ответа: запрос может думать десятки
-      -- секунд, и всё это время единственный признак работы — эта крутилка
-      progress = ("выполняется на %s/%s… (<leader>dc — отменить)"):format(conn.name, database),
-      title = "SqlQuery",
-    }, function(code, text)
-      if code ~= 0 then
-        notify(("sqlcmd вернул %d (%s/%s)"):format(code, conn.name, database), vim.log.levels.ERROR)
-      end
-      sqlwin.show({
-        kind = "query",
-        title = ("запрос @ %s/%s"):format(conn.name, database),
-        text = text,
-        ctx = { file = file, conn = conn.name, db = database },
-        filetype = "",
-        bottom = true,
-        origin = origin,
-      })
-    end)
-  end)
+  resolve_parts(req, run_and_show)
 end
 
 ---Куда выгружать по умолчанию: рядом с файлом, то же имя с .txt; у буфера без файла —
@@ -952,63 +948,56 @@ end
 ---done(true, origin) — файл записан; origin — откуда выгрузку запустили (sqlwin.origin).
 ---@param parts { conn: table, db: string, lines: string[] }[]
 local function export_to(parts, path, file, done)
-  local answers, origin = {}, sqlwin.origin()
-  local function output()
+  local origin = sqlwin.origin()
+  local function output(answers)
     return #parts == 1 and answers[1].text or join_answers(answers)
   end
-  local function show_answer(conn, database)
+  local function show_answer(answers, part)
     sqlwin.show({
       kind = "query",
-      title = ("выгрузка @ %s/%s"):format(conn.name, database),
-      text = output(),
-      ctx = { file = file, conn = conn.name, db = database },
+      title = ("выгрузка @ %s/%s"):format(part.conn.name, part.db),
+      text = output(answers),
+      ctx = { file = file, conn = part.conn.name, db = part.db },
       filetype = "",
       bottom = true,
       origin = origin,
     })
   end
-  local function step(i)
-    local part = parts[i]
-    if not part then
-      local last = parts[#parts]
-      local err = write_file(path, M.export_text(output()))
-      if err then
-        notify(("%s не записан: %s"):format(vim.fn.fnamemodify(path, ":t"), err), vim.log.levels.ERROR)
-        show_answer(last.conn, last.db)
-        return done(false)
-      end
-      notify(
-        ("%s → %s"):format(#parts == 1 and (last.conn.name .. "/" .. last.db) or (#parts .. " секций"), path)
-      )
-      return done(true, origin)
-    end
-    local conn, database = part.conn, part.db
-    sql.run({
-      conn = conn,
-      db = database,
+  run_parts(parts, function(part)
+    return {
       lines = export_lines(part.lines),
       opts = M.export_opts,
-      progress = ("выгрузка с %s/%s… (<leader>dc — отменить)"):format(conn.name, database),
+      progress = ("выгрузка с %s/%s… (<leader>dc — отменить)"):format(part.conn.name, part.db),
       title = "SqlExport",
-    }, function(code, text)
-      answers[#answers + 1] = { conn = conn, db = database, text = text }
-      if code ~= 0 then
-        notify(
-          ("sqlcmd вернул %d (%s/%s), %s не записан"):format(
-            code,
-            conn.name,
-            database,
-            vim.fn.fnamemodify(path, ":t")
-          ),
-          vim.log.levels.ERROR
-        )
-        show_answer(conn, database)
-        return done(false)
-      end
-      step(i + 1)
-    end)
-  end
-  step(1)
+    }
+  end, function(code, part, answers)
+    if code ~= 0 then
+      notify(
+        ("sqlcmd вернул %d (%s/%s), %s не записан"):format(
+          code,
+          part.conn.name,
+          part.db,
+          vim.fn.fnamemodify(path, ":t")
+        ),
+        vim.log.levels.ERROR
+      )
+      show_answer(answers, part)
+      done(false)
+      return false
+    end
+  end, function(answers)
+    local last = parts[#parts]
+    local err = write_file(path, M.export_text(output(answers)))
+    if err then
+      notify(("%s не записан: %s"):format(vim.fn.fnamemodify(path, ":t"), err), vim.log.levels.ERROR)
+      show_answer(answers, last)
+      return done(false)
+    end
+    notify(
+      ("%s → %s"):format(#parts == 1 and (last.conn.name .. "/" .. last.db) or (#parts .. " секций"), path)
+    )
+    done(true, origin)
+  end)
 end
 
 ---Показать файл выгрузки: уже открытый — перечитать (иначе в буфере остаётся прошлый
