@@ -577,3 +577,128 @@ describe("sqlcmd не запустился посреди пачки", function(
     )
   end)
 end)
+
+describe("вью и её INSTEAD OF триггеры", function()
+  local DROP = "if object_id('dbo.tX') is not null drop view dbo.tX\ngo\ncreate view dbo.x as select 1 a"
+  local TRG = "create trigger dbo.x_ins on dbo.x instead of insert as return"
+  local root = t.repo({
+    name = "views",
+    conventions = { defaultServerEnvironment = "default" },
+    environments = { { name = "default", server = "dgsql" } },
+    files = {
+      ["ics_ua97/x_VIW.sql"] = DROP,
+      ["ics_ua97/y_viw.SQL"] = DROP,
+      ["ics_ua97/trg/x_TRG.sql"] = TRG,
+      ["ics_ua97/y_trg.SQL"] = TRG,
+      -- не триггер вью ax: имя сверяется целиком
+      ["ics_ua97/ax_VIW.sql"] = DROP,
+      -- без DROP VIEW: alter триггеры не трогает, а в комментарии и строке — не код
+      ["ics_ua97/alt_VIW.sql"] = "create or alter view dbo.alt as select 1 a",
+      ["ics_ua97/alt_TRG.sql"] = TRG,
+      ["ics_ua97/txt_VIW.sql"] = "-- drop view dbo.txt\nselect 'drop view' a",
+      ["ics_ua97/txt_TRG.sql"] = TRG,
+      -- AFTER-триггер, instead только в комментарии
+      ["ics_ua97/aft_VIW.sql"] = DROP,
+      ["ics_ua97/aft_TRG.sql"] = "-- instead\ncreate trigger dbo.aft_ins on dbo.aft after insert as return",
+    },
+  })
+  vim.fn.delete(root .. "/.git", "rf")
+  for _, args in ipairs({ { "init", "-q" }, { "add", "-A" } }) do
+    local res = vim.system({ "git", "-C", root, "-c", "core.autocrlf=false", unpack(args) }):wait()
+    assert(res.code == 0, res.stderr)
+  end
+
+  ---Выкладка files из repo; fail_at — запуск с ошибкой, no_start — sqlcmd не запустился.
+  ---@return string? warning
+  local function deploy_views(files, fail_at, no_start, repo)
+    vim.cmd("silent! only")
+    vim.cmd("silent! %bwipeout!")
+    vim.cmd("enew!")
+    local sql = t.fresh()
+    local log = t.stub_sql(sql, fx.SERVERS, fx.CONNS)
+    sql.ensure = function()
+      return true
+    end
+    local runs = 0
+    sql.sqlcmd = function(_, _, _, on_done)
+      runs = runs + 1
+      if runs == no_start then
+        return nil
+      end
+      on_done(runs == fail_at and 1 or 0, "out", false)
+      return {}
+    end
+    local window = require("mssql.win")
+    window.show = function() end
+    require("mssql.deploy").deploy_files(vim.tbl_map(function(f)
+      return (repo or root) .. "/" .. f
+    end, files))
+    local finished = vim.wait(2000, function()
+      return vim.iter(log.notes):any(function(n)
+        return n.msg:find("^готово") ~= nil or n.msg:find("^не выложилось") ~= nil
+      end)
+    end)
+    assert(finished, "выкладка не закончилась")
+    for _, n in ipairs(log.notes) do
+      if n.msg:find("INSTEAD OF", 1, true) then
+        eq(vim.log.levels.WARN, n.level)
+        return n.msg
+      end
+    end
+  end
+
+  local function warning(list)
+    return "вместе с вью удалены её INSTEAD OF триггеры, выложите следом: "
+      .. list
+  end
+
+  it("называет триггер из другой папки", function()
+    eq(warning("ics_ua97/trg/x_TRG.sql"), deploy_views({ "ics_ua97/x_VIW.sql" }))
+  end)
+  it("несколько вью — один вызов git ls-files", function()
+    local system, calls = vim.system, 0
+    vim.system = function(cmd, ...)
+      if vim.tbl_contains(cmd, "ls-files") then
+        calls = calls + 1
+      end
+      return system(cmd, ...)
+    end
+    local ok, msg = pcall(deploy_views, { "ics_ua97/x_VIW.sql", "ics_ua97/y_viw.SQL" })
+    vim.system = system
+    assert(ok, msg)
+    eq(warning("ics_ua97/trg/x_TRG.sql, ics_ua97/y_trg.SQL"), msg)
+    eq(1, calls)
+  end)
+  it("без DROP VIEW, без INSTEAD и с чужим именем — молчит", function()
+    for _, name in ipairs({ "alt", "txt", "aft", "ax" }) do
+      eq(nil, deploy_views({ "ics_ua97/" .. name .. "_VIW.sql" }))
+    end
+  end)
+  it(
+    "триггер следом за вью не называет, выложенный раньше неё — называет",
+    function()
+      eq(nil, deploy_views({ "ics_ua97/x_VIW.sql", "ics_ua97/trg/x_TRG.sql" }))
+      eq(warning("ics_ua97/trg/x_TRG.sql"), deploy_views({ "ics_ua97/trg/x_TRG.sql", "ics_ua97/x_VIW.sql" }))
+    end
+  )
+  it("упавшая вью считается, не дошедшая — нет", function()
+    local msg = deploy_views({ "ics_ua97/x_VIW.sql", "ics_ua97/y_viw.SQL" }, 1)
+    eq(warning("ics_ua97/trg/x_TRG.sql"), msg)
+  end)
+  it("упавший триггер называет", function()
+    local msg = deploy_views({ "ics_ua97/x_VIW.sql", "ics_ua97/trg/x_TRG.sql" }, 2)
+    eq(warning("ics_ua97/trg/x_TRG.sql"), msg)
+  end)
+  it("sqlcmd не запустился — молчит", function()
+    eq(nil, deploy_views({ "ics_ua97/x_VIW.sql" }, nil, 1))
+  end)
+  it("не git-репозиторий — молчит", function()
+    local plain = t.repo({
+      name = "nogit",
+      conventions = { defaultServerEnvironment = "default" },
+      environments = { { name = "default", server = "dgsql" } },
+      files = { ["ics_ua97/x_VIW.sql"] = DROP, ["ics_ua97/x_TRG.sql"] = TRG },
+    })
+    eq(nil, deploy_views({ "ics_ua97/x_VIW.sql" }, nil, nil, plain))
+  end)
+end)

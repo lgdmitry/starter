@@ -58,7 +58,10 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   a buffer opens it as text too); `:SqlDeployFiles` (and `<leader>dd` on Tab-selected
   entries in a snacks picker / explorer, action in `lua/plugins/snacks.lua`)
   deploys several at once. A deploy stops at the first failed step — a file,
-  database or server — and lists what was not reached;
+  database or server — and lists what was not reached. After a `_VIW` file with
+  `DROP VIEW` it warns which INSTEAD OF triggers to deploy next: `<view>_TRG.sql`
+  files of the same git repository with `instead` in the code, unless deployed to the
+  same databases later in the run;
   `<Tab>` after `:SqlDeploy` completes a connection, then a database of its server
   — from the cache only: an unknown list is asked in the background and appears
   with the next letter;

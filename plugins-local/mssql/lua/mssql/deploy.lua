@@ -87,6 +87,102 @@ local function targets(job)
   return vim.list_extend({ { conn = job.conn, databases = job.databases } }, job.also or {})
 end
 
+---Имя объекта по пути файла: без папок и суффикса вида.
+local function object_name(path)
+  return (vim.fs.basename(path):gsub("_%a+%.[sS][qQ][lL]$", "")):lower()
+end
+
+---Слова и имена в коде файла (в нижнем регистре) — без комментариев и строк.
+---@return table<string, boolean>
+local function code_words(text)
+  -- require здесь: sqlkit — другой плагин, и порядок их загрузки нам не известен
+  local token = require("sqlkit.token")
+  local words = {}
+  for _, tok in ipairs(token.flatten(token.tokenize(sql.strip_bom(text), 4))) do
+    if tok.k == "word" then
+      words[tok.s:lower()] = true
+    elseif tok.k == "ident" then
+      words[tok.s:sub(2, -2):lower()] = true
+    end
+  end
+  return words
+end
+
+---git в корне репозитория; core.quotepath=off — иначе кириллические имена придут
+---в кавычках с escape-последовательностями и не совпадут с путями на диске.
+---@return string[]? lines
+---@return string? errmsg
+local function git(root, args)
+  local cmd = { "git", "-C", root, "-c", "core.quotepath=off" }
+  vim.list_extend(cmd, args)
+  local res = vim.system(cmd, { text = true }):wait()
+  if res.code ~= 0 then
+    return nil, vim.trim(res.stderr or "")
+  end
+  return vim.split(res.stdout or "", "\n", { trimempty = true })
+end
+
+---INSTEAD OF триггеры вью, удалённых выкладкой: DROP VIEW сносит и их, а лежат они
+---отдельными файлами, часто в другой папке, и сама команда об этом молчала бы. Не git —
+---не знаем, что искать, и молчим.
+---@param steps table[] шаги выкладки; started — sqlcmd запускался, ok — шаг прошёл
+---@return string[] пути от корня репозитория
+local function dropped_triggers(steps)
+  -- по файлу вью — номера запущенных шагов: упавший тоже считается, DROP мог успеть
+  local views, order = {}, {}
+  for i, s in ipairs(steps) do
+    if s.started and s.file:lower():sub(-8) == "_viw.sql" then
+      if not views[s.file] then
+        views[s.file] = {}
+        order[#order + 1] = s.file
+      end
+      table.insert(views[s.file], i)
+    end
+  end
+  ---Выложен ли trigger после вью во все базы, где она удалялась.
+  local function redeployed(trigger, ran)
+    return vim.iter(ran):all(function(v)
+      local ok = false
+      for i = v + 1, #steps do
+        local s = steps[i]
+        if
+          s.conn.name == steps[v].conn.name
+          and s.database == steps[v].database
+          and vim.fs.normalize(s.file):lower() == trigger
+        then
+          ok = s.ok == true
+        end
+      end
+      return ok
+    end)
+  end
+  local listed, found, seen = {}, {}, {}
+  for _, view in ipairs(order) do
+    local words = code_words(sql.read_file(view))
+    local root = words.drop and words.view and vim.fs.root(view, ".git")
+    if root then
+      -- один вызов на репозиторий, а не на вью: git на большом дереве не мгновенный
+      if listed[root] == nil then
+        listed[root] = git(root, { "ls-files", "--", ":(icase)*_TRG.sql" }) or false
+      end
+      local want = object_name(view) .. "_trg.sql"
+      for _, name in ipairs(listed[root] or {}) do
+        local path = root .. "/" .. name
+        if
+          not seen[path]
+          and vim.fs.basename(name):lower() == want
+          and code_words(sql.read_file(path)).instead
+          and not redeployed(vim.fs.normalize(path):lower(), views[view])
+        then
+          seen[path] = true
+          found[#found + 1] = name
+        end
+      end
+    end
+  end
+  return found
+end
+
 ---Выкладывает по очереди: каждый файл — в каждую свою базу, до первой ошибки. Баз
 ---обычно несколько (маска часто называет их пачкой: 0x3000000 -> DataGroup + ICS_UA97),
 ---и объект должен появиться во всех; файлов больше одного, когда выкладывают выделенное в
@@ -176,6 +272,14 @@ local function run_jobs(jobs)
       local rest = #skipped > 0 and ("\nне дошло до: " .. table.concat(skipped, ", ")) or ""
       notify("не выложилось: " .. failed .. rest, vim.log.levels.ERROR)
     end
+    local triggers = dropped_triggers(steps)
+    if #triggers > 0 then
+      notify(
+        "вместе с вью удалены её INSTEAD OF триггеры, выложите следом: "
+          .. table.concat(triggers, ", "),
+        vim.log.levels.WARN
+      )
+    end
   end
   local function step(i)
     local cur = steps[i]
@@ -197,6 +301,7 @@ local function run_jobs(jobs)
         cancelled = true
         return vim.schedule(finish)
       end
+      cur.ok = code == 0
       if code ~= 0 then
         -- дальше не идём: следующий файл или база обычно рассчитывают на этот шаг
         -- (данные — после схемы), и выложенное поверх ошибки чинить дольше
@@ -208,6 +313,7 @@ local function run_jobs(jobs)
         step(i + 1)
       end)
     end)
+    cur.started = started ~= nil
     if not started then
       -- колбэка не будет; дальше — как после шага с ошибкой, чтобы не пропал вывод
       -- уже выполненных
@@ -452,27 +558,6 @@ local function commit_rank(name)
   return KIND_ORDER[kind or ""]
 end
 
----Имя объекта по пути файла: без папок и суффикса вида.
-local function object_name(path)
-  return (vim.fs.basename(path):gsub("_%a+%.[sS][qQ][lL]$", "")):lower()
-end
-
----Слова и имена в коде файла (в нижнем регистре) — без комментариев и строк.
----@return table<string, boolean>
-local function code_words(text)
-  -- require здесь: sqlkit — другой плагин, и порядок их загрузки нам не известен
-  local token = require("sqlkit.token")
-  local words = {}
-  for _, tok in ipairs(token.flatten(token.tokenize(sql.strip_bom(text), 4))) do
-    if tok.k == "word" then
-      words[tok.s:lower()] = true
-    elseif tok.k == "ident" then
-      words[tok.s:sub(2, -2):lower()] = true
-    end
-  end
-  return words
-end
-
 ---Функции и представления одного коммита в порядке создания: файл, где упомянут другой
 ---объект из них же, идёт после него. Без зависимостей и при цикле — порядок git.
 ---@param group { name: string }[] в порядке git
@@ -559,20 +644,6 @@ function M.commit_objects(names, read)
   return vim.tbl_map(function(p)
     return p.name
   end, picked)
-end
-
----git в корне репозитория; core.quotepath=off — иначе кириллические имена придут
----в кавычках с escape-последовательностями и не совпадут с путями на диске.
----@return string[]? lines
----@return string? errmsg
-local function git(root, args)
-  local cmd = { "git", "-C", root, "-c", "core.quotepath=off" }
-  vim.list_extend(cmd, args)
-  local res = vim.system(cmd, { text = true }):wait()
-  if res.code ~= 0 then
-    return nil, vim.trim(res.stderr or "")
-  end
-  return vim.split(res.stdout or "", "\n", { trimempty = true })
 end
 
 ---Буфер с файлом изменён и не сохранён: сохранять его при выкладке коммита нельзя —
