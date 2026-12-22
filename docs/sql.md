@@ -40,7 +40,8 @@ knows nothing about dadbod, `sqlcmd` or connections, and has its own specs in
   A focused result window always starts in normal mode, even when `<F5>` was
   pressed in insert.
 - `plugins-local/mssql/lua/mssql/deploy.lua` — `:SqlDeploy` (`<leader>dd`,
-  `<F5>` in normal/insert): deploy the current `.sql` file; `:SqlDeployFiles` (and `<leader>dd` on Tab-selected
+  `<F5>` in normal/insert): deploy the current `.sql` file (the keys are global, so
+  on any other file it only warns — the buffer is not even saved); `:SqlDeployFiles` (and `<leader>dd` on Tab-selected
   entries in a snacks picker / explorer, action in `lua/plugins/snacks.lua`)
   deploys several at once; `:SqlDeployCommit [коммит]` (default `HEAD`, `!` to
   pick the connection) deploys the `_VIW`, `_TRG`, `_PRC` files of a commit in

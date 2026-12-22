@@ -230,6 +230,11 @@ function M.deploy(opts)
   if file == "" or vim.bo.buftype ~= "" then
     return notify("нет файла в буфере", vim.log.levels.ERROR)
   end
+  -- до сохранения: клавиши глобальные, и промах по буферу (.md из папки базы) не должен
+  -- ни уехать в sqlcmd, ни даже записаться
+  if file:lower():sub(-4) ~= ".sql" then
+    return notify("не .sql, не выкладывается: " .. vim.fn.fnamemodify(file, ":t"), vim.log.levels.WARN)
+  end
   local err = save_if_modified(file)
   if err then
     return notify(err, vim.log.levels.ERROR)
@@ -475,7 +480,7 @@ function M.setup()
   -- Клавиши глобальные, а не буферные: группа <leader>d у LazyVim отдана debug, но
   -- extra с dap не подключён, и держать SQL-клавиши только в sql-буферах значило, что
   -- в which-key их не видно, пока не откроешь .sql. Промах по буферу не страшен —
-  -- :SqlDeploy сам скажет, что файла в буфере нет.
+  -- :SqlDeploy выкладывает только .sql, на остальном предупреждает и буфер не трогает.
   local function map(lhs, rhs, desc)
     vim.keymap.set("n", lhs, rhs, { desc = desc })
   end

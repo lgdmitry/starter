@@ -141,3 +141,60 @@ describe("deploy_files", function()
     end
   )
 end)
+
+---:SqlDeploy в буфере path с подменённым sqlcmd; возвращает запуски и журнал.
+local function deploy_buffer(path, lines, opts)
+  vim.cmd("silent! only")
+  vim.cmd("silent! %bwipeout!")
+  vim.cmd("silent edit! " .. vim.fn.fnameescape(path))
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+  local buf = vim.api.nvim_get_current_buf()
+  local sql = t.fresh()
+  local log = t.stub_sql(sql, fx.SERVERS, fx.CONNS)
+  log.steps = {}
+  sql.ensure = function()
+    return true
+  end
+  sql.select = function(list, _, cb)
+    cb(sql.by_name(list, "dgsql_dev"))
+  end
+  sql.sqlcmd = function(conn, db, _, on_done)
+    log.steps[#log.steps + 1] = conn.name .. "/" .. db
+    on_done(0, "", false)
+    return {}
+  end
+  -- silent: иначе :write печатает «... written» посреди вывода раннера
+  vim.g.sqltest_opts = opts or { fargs = {} }
+  vim.cmd("silent lua require('mssql.deploy').deploy(vim.g.sqltest_opts)")
+  vim.wait(100, function()
+    return false
+  end)
+  return log, buf
+end
+
+describe("deploy: только .sql", function()
+  for label, opts in pairs({
+    ["без !"] = { fargs = {} },
+    ["с !"] = { fargs = {}, bang = true },
+    ["с подключением"] = { fargs = { "dgsql_dev", "datagroup" } },
+  }) do
+    it("не .sql не сохраняется и не выкладывается, " .. label, function()
+      local path = fx.ROOT .. "/ics_ua97/notes.md"
+      vim.fn.writefile({ "# старое" }, path)
+      local log, buf = deploy_buffer(path, { "# новое" }, opts)
+      eq({}, log.steps)
+      eq(true, vim.bo[buf].modified, "буфер не сохранён")
+      eq({ "# старое" }, vim.fn.readfile(path))
+      local note = log.notes[#log.notes]
+      eq(vim.log.levels.WARN, note.level)
+      t.truthy(note.msg:find("notes.md", 1, true), note.msg)
+      vim.cmd("silent edit!")
+    end)
+  end
+  it("расширение без учёта регистра", function()
+    local path = fx.ROOT .. "/ics_ua97/upper.SQL"
+    vim.fn.writefile({ "select 1" }, path)
+    local log = deploy_buffer(path, { "select 2" })
+    eq({ "dgsql_dev/ics_ua97" }, log.steps)
+  end)
+end)
