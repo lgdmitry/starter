@@ -96,8 +96,9 @@ end
 -- :saveas поверх существующего файла: без пометки он получил бы кодировку буфера и мог
 -- потерять BOM и CRLF. Метим только при записи — после :file имя буфер стал бы modified
 -- сам по себе. Событие приходит и на незагруженный буфер со старым именем: его метка
--- перекодировала бы старый файл.
-vim.api.nvim_create_autocmd("BufFilePost", {
+-- перекодировала бы старый файл. BufNew — для «:w! имя» из безымянного буфера: имя там
+-- меняется без BufFilePost, а у обычного нового буфера в этот момент ещё ничего не загружено.
+vim.api.nvim_create_autocmd({ "BufFilePost", "BufNew" }, {
   group = sql_mirror,
   pattern = "*.sql",
   desc = "Запомнить, что у буфера сменилось имя: при записи метить как новый файл",
@@ -105,6 +106,17 @@ vim.api.nvim_create_autocmd("BufFilePost", {
     if vim.api.nvim_buf_is_loaded(ev.buf) then
       vim.b[ev.buf].sql_renamed = true
     end
+  end,
+})
+
+-- Прочитан с диска — кодировка уже самого файла. Без этого перекодировался бы каждый файл,
+-- открытый из grug-far: он сначала даёт имя пустому буферу и только потом делает :edit!
+vim.api.nvim_create_autocmd("BufReadPost", {
+  group = sql_mirror,
+  pattern = "*.sql",
+  desc = "Снять пометку о смене имени: буфер прочитан с диска",
+  callback = function(ev)
+    vim.b[ev.buf].sql_renamed = nil
   end,
 })
 
