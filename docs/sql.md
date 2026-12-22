@@ -58,6 +58,9 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   entries in a snacks picker / explorer, action in `lua/plugins/snacks.lua`)
   deploys several at once. A deploy stops at the first failed step — a file,
   database or server — and lists what was not reached;
+  `<Tab>` after `:SqlDeploy` completes a connection, then a database of its server
+  — from the cache only: an unknown list is asked in the background and appears
+  with the next letter;
   `:SqlDeployCommit [коммит]` (default `HEAD`, `!` to
   pick the connection) deploys the object files of a commit,
   bound to `<leader>dC` (HEAD; another commit by the command argument):

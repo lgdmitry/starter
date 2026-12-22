@@ -494,3 +494,43 @@ describe("второй сервер не ответил", function()
     t.truthy(last:find(":SqlDeploy <подключение>", 1, true), last)
   end)
 end)
+
+describe("дополнение :SqlDeploy", function()
+  local function complete(line)
+    return vim.fn.getcompletion(line, "cmdline")
+  end
+
+  local function setup()
+    vim.cmd("silent! only")
+    vim.cmd("enew!")
+    local sql = t.fresh()
+    t.stub_sql(sql, fx.SERVERS, fx.CONNS)
+    require("mssql.deploy").setup()
+    return sql
+  end
+
+  it("первый аргумент — подключения, без учёта регистра", function()
+    setup()
+    eq({ "dgsql_dev", "dgsql_test" }, complete("SqlDeploy DG"))
+    eq({ "crocus_dev" }, complete("SqlDeploy! cro"))
+  end)
+  it("второй — базы: спрашиваются в фоне и один раз", function()
+    local sql = setup()
+    local asked, waiting = 0, nil
+    sql.query = function()
+      asked = asked + 1
+      waiting = coroutine.running()
+      return coroutine.yield()
+    end
+    eq({}, complete("SqlDeploy dgsql_dev "))
+    eq({}, complete("SqlDeploy dgsql_dev d"))
+    eq(1, asked, "пока ответа нет, второго запроса нет")
+    coroutine.resume(waiting, { "ics_ua97", "datagroup", "DEV_NEW" })
+    eq({ "datagroup" }, complete("SqlDeploy dgsql_dev DATA"))
+    eq({ "ics_ua97" }, complete("SqlDeploy! dgsql_dev ic"))
+    eq({ "datagroup", "DEV_NEW", "ics_ua97" }, complete("SqlDeploy dgsql_dev "))
+    eq({}, complete("SqlDeploy dgsql_dev datagroup "), "третий")
+    eq({}, complete("SqlDeploy nope "), "неизвестное подключение")
+    eq(1, asked)
+  end)
+end)

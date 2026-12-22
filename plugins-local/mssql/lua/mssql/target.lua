@@ -86,6 +86,26 @@ function M.databases(conn)
   return out
 end
 
+local pending = {}
+
+---Базы сервера только из кэша — для дополнения в командной строке: blink зовёт его на
+---каждую букву, и молчащий сервер подвешивал бы набор. Нет в кэше — спросить в фоне и
+---пока вернуть пусто: имена появятся со следующей буквы.
+---@return string[]
+function M.cached_databases(conn)
+  if db_cache[conn.url] then
+    return M.databases(conn)
+  end
+  if not pending[conn.url] then
+    pending[conn.url] = true
+    sql.async(function()
+      server_databases(conn)
+      pending[conn.url] = nil
+    end)
+  end
+  return {}
+end
+
 ---Путь файла внутри репозитория (в нижнем регистре, через /) и корень репозитория.
 local function repo_path(file)
   local root = file ~= "" and vim.fs.root(file, ".git") or nil

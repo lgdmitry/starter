@@ -661,6 +661,33 @@ function M.deploy_commit(opts)
   M.deploy_files(files, { pick = opts.bang })
 end
 
+---Дополнение :SqlDeploy <подключение> [база].
+local function complete_deploy(lead, line, pos)
+  -- разбор команды понимает и «!», и сокращённое имя
+  local ok, cmd = pcall(vim.api.nvim_parse_cmd, line:sub(1, pos), {})
+  if not ok then
+    return {}
+  end
+  -- при пустом lead дополняется следующий аргумент
+  local n = #cmd.args + (lead == "" and 1 or 0)
+  if n > 2 then
+    return {}
+  end
+  local list = sql.connections(vim.api.nvim_buf_get_name(0))
+  local names = {}
+  if n == 1 then
+    names = vim.tbl_map(function(c)
+      return c.name
+    end, list)
+  else
+    local conn = sql.by_name(list, cmd.args[1])
+    names = conn and target.cached_databases(conn) or {}
+  end
+  return vim.tbl_filter(function(name)
+    return name:lower():find(lead:lower(), 1, true) == 1
+  end, names)
+end
+
 function M.setup()
   -- Клавиши глобальные, а не буферные: группа <leader>d у LazyVim отдана debug, но
   -- extra с dap не подключён, и держать SQL-клавиши только в sql-буферах значило, что
@@ -681,14 +708,7 @@ function M.setup()
     nargs = "*",
     bang = true,
     desc = "Выложить текущий .sql файл через sqlcmd (! — выбрать подключение вручную)",
-    complete = function(lead)
-      local names = vim.tbl_map(function(c)
-        return c.name
-      end, sql.connections(vim.api.nvim_buf_get_name(0)))
-      return vim.tbl_filter(function(n)
-        return n:find(lead, 1, true) == 1
-      end, names)
-    end,
+    complete = complete_deploy,
   })
 
   vim.api.nvim_create_user_command("SqlDeployFiles", function(opts)
