@@ -375,3 +375,28 @@ describe("async", function()
     eq({ "x" }, got)
   end)
 end)
+
+---auth_args с подменённым разбором URL (dadbod под -u NONE не загружен).
+local function auth(parsed)
+  local resolve, parse = rawget(vim.fn, "db#resolve"), rawget(vim.fn, "db#url#parse")
+  vim.fn["db#resolve"] = function(url)
+    return url
+  end
+  vim.fn["db#url#parse"] = function()
+    return vim.deepcopy(parsed)
+  end
+  local out = { pcall(t.fresh().auth_args, "sqlserver://x") }
+  rawset(vim.fn, "db#resolve", resolve)
+  rawset(vim.fn, "db#url#parse", parse)
+  assert(out[1], out[2])
+  return out[2], out[3], out[4]
+end
+
+describe("auth_args", function()
+  it("порт из URL — в -S через запятую", function()
+    eq({ "-S", "h,1444", "-E" }, (auth({ host = "h", port = "1444" })))
+  end)
+  it("без порта — один хост", function()
+    eq({ "-S", "h", "-E" }, (auth({ host = "h" })))
+  end)
+end)

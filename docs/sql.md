@@ -16,7 +16,8 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
 ## Modules
 
 - `plugins-local/mssql/lua/mssql/conn.lua` — transport: connections (`g:dbs` from
-  `lua/config/sqldbs.lua`, plus `DB_UI_*` from a project `.env`), auth,
+  `lua/config/sqldbs.lua`, plus `DB_UI_*` from a project `.env`), auth (a port
+  in the URL goes as `-S host,port`),
   encodings, running `sqlcmd` asynchronously with a progress spinner;
   `:SqlCancel` (`<leader>dc`) kills a running one.
 - `plugins-local/mssql/lua/mssql/target.lua` — *where* to go for a given file: which

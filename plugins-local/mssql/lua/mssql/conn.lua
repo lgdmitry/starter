@@ -253,7 +253,9 @@ end
 function M.auth_args(url)
   local u = vim.fn["db#url#parse"](vim.fn["db#resolve"](url))
   local params = u.params or {}
-  local args = { "-S", u.host }
+  -- port разбор отдаёт отдельно от host; sqlcmd ждёт «host,port»
+  local server = u.port and u.port ~= "" and (u.host .. "," .. u.port) or u.host
+  local args = { "-S", server }
   if u.user and u.user ~= "" then
     vim.list_extend(args, { "-U", u.user })
   else
