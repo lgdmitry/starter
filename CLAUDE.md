@@ -94,6 +94,12 @@ or variable, which only shows up when the server rejects it.
   latest one). On a session switch it saves the old project on
   `DirChangedPre` and wipes its file buffers on `PersistenceLoadPre` —
   `:mksession` alone leaves them behind.
+- `colors/herdr.lua` — the default colorscheme (`lua/plugins/colorscheme.lua`):
+  Herdr's own graphite / paper palettes through base16-nvim, picked by
+  `background` and redrawn when it changes, so nvim matches the Herdr window.
+  The palettes are copied by hand (Herdr keeps its presets inside the binary):
+  re-take them if Herdr's theme changes. graphite-nvim has no `config` any
+  more: it used to set graphite-purple whenever it loaded.
 - `lua/config/neovide.lua` (wired from `lua/config/options.lua`) — GUI
   settings, no-op outside Neovide. All animations are off on purpose, and
   `background` is forced dark: Neovide would take it from the (light) Windows
