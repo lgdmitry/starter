@@ -1666,3 +1666,89 @@ describe("несколько курсоров", function()
     t.truthy(ids[1] and ids[1] == ids[2], "постоянный id")
   end)
 end)
+
+describe("открытие файла выгрузки", function()
+  ---Выгрузка, ответ на которую придёт по reply().
+  local function start()
+    local q = setup()
+    local sql = require("mssql.conn")
+    sql.ensure = function()
+      return true
+    end
+    local pending
+    sql.run = function(_, cb)
+      pending = cb
+    end
+    local out = vim.fs.normalize(vim.fn.tempname()) .. "/d.txt"
+    local function export()
+      q.export({ range = 0, args = out, bang = false })
+    end
+    return export, function(text)
+      pending(0, text)
+    end, out
+  end
+
+  it("ушедшего в другое окно не перетягивает", function()
+    local export, reply, out = start()
+    export()
+    vim.cmd("vsplit | enew")
+    local win, buf = vim.api.nvim_get_current_win(), vim.api.nvim_get_current_buf()
+    reply("a\n1\n")
+    eq(win, vim.api.nvim_get_current_win())
+    eq(buf, vim.api.nvim_get_current_buf())
+    local opened = vim.fn.bufnr(out)
+    t.truthy(opened > 0 and vim.bo[opened].buflisted, "файл в списке буферов")
+    eq(-1, vim.fn.bufwinid(opened))
+  end)
+
+  ---writefile, после которого у файла всегда одно и то же время: так checktime не
+  ---замечает переписанного с тем же размером.
+  local function frozen(fn)
+    local writefile = rawget(vim.fn, "writefile")
+    local real = vim.fn.writefile
+    vim.fn.writefile = function(lines, path, ...)
+      local res = real(lines, path, ...)
+      vim.uv.fs_utime(path, 1000000000, 1000000000)
+      return res
+    end
+    local ok, err = pcall(fn)
+    rawset(vim.fn, "writefile", writefile)
+    assert(ok, type(err) == "table" and err.msg or err)
+  end
+
+  it(
+    "перечитывает и переписанный в тот же момент, не уводя фокус",
+    function()
+      frozen(function()
+        local export, reply, out = start()
+        export()
+        reply("a\n1\n")
+        local opened = vim.api.nvim_get_current_buf()
+        vim.cmd("buffer #")
+        export()
+        vim.cmd("vsplit | enew")
+        local win = vim.api.nvim_get_current_win()
+        reply("a\n2\n")
+        eq(win, vim.api.nvim_get_current_win())
+        eq({ "a", "2" }, t.lines(opened))
+        eq(out, vim.fs.normalize(vim.api.nvim_buf_get_name(opened)))
+      end)
+    end
+  )
+  it("несохранённые правки в файле выгрузки не выбрасывает", function()
+    frozen(function()
+      local export, reply = start()
+      export()
+      reply("a\n1\n")
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, { "моя правка" })
+      local opened = vim.api.nvim_get_current_buf()
+      vim.cmd("buffer #")
+      export()
+      reply("a\n2\n")
+      eq({ "моя правка" }, t.lines(opened))
+      vim.api.nvim_buf_call(opened, function()
+        vim.cmd("silent edit!")
+      end)
+    end)
+  end)
+end)

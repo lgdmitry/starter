@@ -376,7 +376,10 @@ explicit path (`:SqlExport out.txt`) is used as is, without the prompt. If the
 file can't be written, the answer is shown in the result window, and a batch
 goes on to the next file. The written file is opened in the current window, no split — the
 export is wide and read on its own; `<C-o>` goes back (or it is reloaded and
-focused where it is already shown). In a snacks picker / explorer `<leader>do`
+focused where it is already shown; a buffer of that file without unsaved edits
+is always re-read). If you have left while `sqlcmd` was running (the same test
+as for the answer windows), nothing is moved: the file is only added to the
+buffer list. In a snacks picker / explorer `<leader>do`
 (`<leader>dO` — one connection for the whole batch) exports Tab-selected `.sql`
 files one by one via `mssql.query.export_files`, without opening anything. For
 each file a prompt suggests the output path (default `<name>.txt` next to the

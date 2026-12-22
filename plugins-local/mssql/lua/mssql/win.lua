@@ -176,7 +176,7 @@ end
 ---Ушёл ли пользователь: в другом окне (в том числе в пикере или lazygit), не в normal
 ---или посреди ввода, которого от него ждёт nvim. Запуск из insert, после которого ничего
 ---не набрано, — не уход: <F5> нажали и ждут ответ.
-local function has_left(origin)
+function M.has_left(origin)
   if vim.api.nvim_get_current_win() ~= origin.win then
     return true
   end
@@ -288,7 +288,7 @@ function M.show(o)
 
   local slot = slot_of(o)
   local buf = vim.api.nvim_create_buf(false, true)
-  if o.origin and has_left(o.origin) then
+  if o.origin and M.has_left(o.origin) then
     local ref = anchor(o.origin)
     local win = window_aside(buf, ref, slot, o.bottom)
     local from = ref

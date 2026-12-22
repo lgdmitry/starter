@@ -928,7 +928,7 @@ end
 ---дальше не идём и файл не трогаем, всё пришедшее — в окне: половина ответов в файле
 ---выглядела бы как полная выгрузка. Отмена обрывает цепочку: колбэк не зовётся.
 ---Не записался сам файл — ответ тоже в окне, чтобы не пропал.
----done(true) — файл записан.
+---done(true, origin) — файл записан; origin — откуда выгрузку запустили (sqlwin.origin).
 ---@param parts { conn: table, db: string, lines: string[] }[]
 local function export_to(parts, path, file, done)
   local answers, origin = {}, sqlwin.origin()
@@ -959,7 +959,7 @@ local function export_to(parts, path, file, done)
       notify(
         ("%s → %s"):format(#parts == 1 and (last.conn.name .. "/" .. last.db) or (#parts .. " секций"), path)
       )
-      return done(true)
+      return done(true, origin)
     end
     local conn, database = part.conn, part.db
     sql.run({
@@ -994,10 +994,26 @@ end
 ---ответ), видимый — просто перейти в его окно, иначе — в текущем окне, без сплита:
 ---выгрузку открывают читать целиком (она широкая), а не сверять с запросом, и
 ---вертикальный сплит её только резал. К запросу возвращаются через <C-o> / bufferline.
-local function show_export(path)
+---Ушедшего, пока шёл запрос (sqlwin.has_left), никуда не переносим: файл только
+---появляется в списке буферов.
+local function show_export(path, origin)
+  local left = sqlwin.has_left(origin)
   local buf = buf_by_name(path)
   if buf and vim.api.nvim_buf_is_loaded(buf) then
-    vim.cmd("checktime " .. buf)
+    -- checktime не замечает файл, переписанный в тот же момент с тем же размером, а
+    -- :edit! перечитывает всегда. С несохранёнными правками — checktime: он спросит,
+    -- а :edit! молча бы их выбросил
+    if vim.bo[buf].modified then
+      vim.cmd("checktime " .. buf)
+    else
+      vim.api.nvim_buf_call(buf, function()
+        vim.cmd("silent edit!")
+      end)
+    end
+  end
+  if left then
+    vim.bo[buf or vim.fn.bufadd(path)].buflisted = true
+    return
   end
   local win = buf and vim.fn.bufwinid(buf) or -1
   if win ~= -1 then
@@ -1059,9 +1075,9 @@ function M.export(opts)
   local split, bare = split_state(sections)
   local function run(path)
     local function write(parts, file)
-      export_to(parts, path, file, function(ok)
+      export_to(parts, path, file, function(ok, origin)
         if ok then
-          show_export(path)
+          show_export(path, origin)
         end
       end)
     end
