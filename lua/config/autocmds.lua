@@ -71,10 +71,13 @@ local function mark_new_file(buf)
   if not vim.bo[buf].modifiable then
     return
   end
-  local stat, err = vim.uv.fs_stat(vim.api.nvim_buf_get_name(buf))
-  -- не «нет файла», а, например, отвалившийся диск — ничего не меняем
-  if (stat and stat.size > 0) or (not stat and not (err or ""):find("^ENOENT")) then
-    return
+  -- у буфера, только что сменившего имя, на диске чужой файл: его кодировка не в счёт
+  if not vim.b[buf].sql_renamed then
+    local stat, err = vim.uv.fs_stat(vim.api.nvim_buf_get_name(buf))
+    -- не «нет файла», а, например, отвалившийся диск — ничего не меняем
+    if (stat and stat.size > 0) or (not stat and not (err or ""):find("^ENOENT")) then
+      return
+    end
   end
   -- у файла со смешанными концами строк \r остался в тексте, и dos дописал бы второй
   if vim.bo[buf].fileformat == "unix" then
@@ -90,6 +93,21 @@ local function mark_new_file(buf)
   vim.bo[buf].fileformat = "dos"
 end
 
+-- :saveas поверх существующего файла: без пометки он получил бы кодировку буфера и мог
+-- потерять BOM и CRLF. Метим только при записи — после :file имя буфер стал бы modified
+-- сам по себе. Событие приходит и на незагруженный буфер со старым именем: его метка
+-- перекодировала бы старый файл.
+vim.api.nvim_create_autocmd("BufFilePost", {
+  group = sql_mirror,
+  pattern = "*.sql",
+  desc = "Запомнить, что у буфера сменилось имя: при записи метить как новый файл",
+  callback = function(ev)
+    if vim.api.nvim_buf_is_loaded(ev.buf) then
+      vim.b[ev.buf].sql_renamed = true
+    end
+  end,
+})
+
 vim.api.nvim_create_autocmd("BufWritePre", {
   group = sql_mirror,
   pattern = "*.sql",
@@ -97,6 +115,7 @@ vim.api.nvim_create_autocmd("BufWritePre", {
   callback = function(ev)
     if in_sql_mirror(ev.buf) then
       mark_new_file(ev.buf)
+      vim.b[ev.buf].sql_renamed = nil
       require("sqlkit.trim").buffer(ev.buf)
     end
   end,
