@@ -33,9 +33,25 @@ end, { desc = "Delete All Buffers and Windows" })
 -- «Save As» других редакторов (completion = "file" даёт <Tab> по путям в Snacks.input).
 -- Папку создаём сами: :saveas в несуществующую падает с E212. Существующий файл
 -- :saveas без ! не перезапишет (E13), поэтому сначала спрашиваем.
+-- Новый буфер — это обычно вывод запроса (результат из sqlcmd), который кладут рядом
+-- со скриптом: поэтому по умолчанию берём путь последнего открытого .sql-буфера с
+-- расширением .txt. По lastused, а не по alternate: из окна результата # часто
+-- указывает не на скрипт, а соседний сплит со скриптом всегда был активен недавно.
+local function sql_sibling_txt()
+  local bufs = vim.fn.getbufinfo({ buflisted = 1 })
+  table.sort(bufs, function(a, b)
+    return a.lastused > b.lastused
+  end)
+  for _, b in ipairs(bufs) do
+    if b.bufnr ~= vim.api.nvim_get_current_buf() and b.name:lower():match("%.sql$") then
+      return vim.fn.fnamemodify(b.name, ":p:r") .. ".txt"
+    end
+  end
+end
+
 vim.keymap.set("n", "<leader>fS", function()
   local cur = vim.fn.expand("%:p")
-  local default = cur ~= "" and cur or vim.fn.getcwd() .. "/"
+  local default = cur ~= "" and cur or sql_sibling_txt() or vim.fn.getcwd() .. "/"
   vim.ui.input({ prompt = "Save As: ", default = default, completion = "file" }, function(path)
     if not path or vim.trim(path) == "" then
       return
