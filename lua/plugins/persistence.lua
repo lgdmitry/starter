@@ -6,4 +6,13 @@ return {
   init = function()
     require("config.session").setup()
   end,
+  config = function(_, opts)
+    local persistence = require("persistence")
+    local git_branch = persistence.branch
+    -- подменяем в самом модуле: имя файла при сохранении и загрузке должно совпадать
+    persistence.branch = function()
+      return require("config.session").branch(git_branch)
+    end
+    persistence.setup(opts)
+  end,
 }

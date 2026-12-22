@@ -101,6 +101,8 @@ or variable, which only shows up when the server rejects it.
   `:mksession` alone leaves them behind. When it does not restore (a file
   argument, a pipe, no UI) it also stops persistence, so that exiting cannot
   overwrite the project's session; loading a session by hand starts it again.
+  It also replaces `persistence.branch()`: the branch is read from `.git/HEAD`,
+  because spawning `git` through bash twice cost up to half a second at startup.
 - `colors/herdr.lua` — the colorscheme on Windows (`lua/plugins/colorscheme.lua`
   picks it by system): Herdr's own graphite / paper palettes through
   base16-nvim, picked by `background` and redrawn when it changes, so nvim

@@ -10,6 +10,40 @@
 
 local M = {}
 
+---Ветка для имени файла сессии — замена persistence.branch(). Тот на каждый вызов
+---запускает `git branch` через 'shell' (у нас bash из Git for Windows), а при старте
+---вызовов два: на это уходило до полусекунды до открытия сессии. Имя ветки лежит в
+---.git/HEAD. Как и оригинал, смотрим только .git в самой cwd: иначе имена уже
+---сохранённых сессий изменятся.
+---@param fallback fun(): string? оригинал — для случаев, которые по HEAD не разобрать
+---@return string?
+function M.branch(fallback)
+  local git = vim.uv.fs_stat(".git")
+  if not git then
+    return nil
+  end
+  local dir = ".git"
+  if git.type == "file" then
+    -- worktree или submodule: .git — файл со ссылкой на настоящую папку
+    local ok, lines = pcall(vim.fn.readfile, ".git", "", 1)
+    dir = ok and (lines[1] or ""):match("^gitdir: (.+)$")
+    if not dir then
+      return fallback()
+    end
+  end
+  local ok, lines = pcall(vim.fn.readfile, dir .. "/HEAD", "", 1)
+  local head = ok and lines[1] or ""
+  local branch = head:match("^ref: refs/heads/(.+)$")
+  -- .invalid — заглушка формата reftable: настоящая ветка хранится не в HEAD
+  if branch and branch ~= ".invalid" then
+    return branch
+  end
+  if head:match("^%x+$") then
+    return nil -- detached HEAD: ветки нет
+  end
+  return fallback()
+end
+
 ---Файл сессии для текущей папки: persistence хранит их с именем ветки и без.
 local function session_for_cwd(persistence)
   for _, file in ipairs({ persistence.current(), persistence.current({ branch = false }) }) do
