@@ -141,9 +141,10 @@
   и базы первой строкой и сторожа `OptionsDB`. Теперь `fileencodings` начинается с
   `ucs-bom`, а `mssql.conn.read_file` перекодирует UTF-16 с BOM в utf-8.
   `lua/config/options.lua`, `plugins-local/mssql/lua/mssql/conn.lua`
-- [ ] **25. Обёртка для which-key понимает только опцию `buffer`.** nvim 0.13 принимает и
-  `buf`, а `buffer` планирует убрать в 0.15. Исправить: понимать обе, свои маппинги
-  перевести на `buf`. `lua/plugins/which-key.lua:29`
+- [x] **25. Обёртка для which-key понимала только опцию `buffer`.** nvim 0.12 принимает и
+  `buf`, а `buffer` планирует убрать в 0.15. Теперь понимаются обе, свои буферные маппинги
+  переведены на `buf`. `lua/plugins/which-key.lua`, `plugins-local/mssql/lua/mssql/win.lua`,
+  `query.lua`, `plugins-local/sqlkit/lua/sqlkit/format.lua`
 
 ## Этап 4. Мелочи и чистка
 

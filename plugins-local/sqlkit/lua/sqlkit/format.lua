@@ -998,13 +998,13 @@ local function map_keys(buf)
     "n",
     "<leader>df",
     M.operator,
-    { buffer = buf, expr = true, desc = "Форматировать SQL (оператор)" }
+    { buf = buf, expr = true, desc = "Форматировать SQL (оператор)" }
   )
   vim.keymap.set(
     "x",
     "<leader>df",
     ":<C-u>'<,'>SqlFormat<cr>",
-    { buffer = buf, desc = "Форматировать выделенный SQL" }
+    { buf = buf, desc = "Форматировать выделенный SQL" }
   )
 end
 

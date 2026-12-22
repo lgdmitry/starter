@@ -89,12 +89,12 @@ end
 ---FileType они бы туда не попали), а require mssql.object отсюда замыкал бы цикл — самим
 ---командам тут знать нечего, это только <cmd>.
 function M.map_object_keys(buf)
-  vim.keymap.set({ "n", "x" }, "K", "<cmd>SqlDef<cr>", { buffer = buf, desc = "Код объекта в базе" })
+  vim.keymap.set({ "n", "x" }, "K", "<cmd>SqlDef<cr>", { buf = buf, desc = "Код объекта в базе" })
   vim.keymap.set(
     { "n", "x" },
     "gK",
     "<cmd>SqlDef!<cr>",
-    { buffer = buf, desc = "Код объекта на другом сервере" }
+    { buf = buf, desc = "Код объекта на другом сервере" }
   )
   -- gf только здесь, а не глобально: в остальных буферах это встроенный переход по пути,
   -- а в .sql путей не бывает — зато бывают имена объектов, у каждого свой файл
@@ -102,7 +102,7 @@ function M.map_object_keys(buf)
     { "n", "x" },
     "gf",
     "<cmd>SqlFile<cr>",
-    { buffer = buf, desc = "Файл объекта в репозитории" }
+    { buf = buf, desc = "Файл объекта в репозитории" }
   )
 end
 
@@ -140,13 +140,13 @@ local function keys(buf)
   M.map_object_keys(buf)
   vim.keymap.set("n", "q", function()
     close_to((vim.b[buf].sqlwin or {}).from)
-  end, { buffer = buf, desc = "Закрыть окно" })
+  end, { buf = buf, desc = "Закрыть окно" })
   -- <leader>dO здесь — сохранить показанное в файл; глобально это выгрузка в пикере
   vim.keymap.set(
     "n",
     "<leader>dO",
     "<cmd>SqlSave<cr>",
-    { buffer = buf, desc = "Сохранить ответ в файл" }
+    { buf = buf, desc = "Сохранить ответ в файл" }
   )
 end
 

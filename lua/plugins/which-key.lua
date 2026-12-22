@@ -26,7 +26,9 @@ local function refresh_on_buffer_maps()
   ---@diagnostic disable-next-line: duplicate-set-field
   vim.keymap.set = function(mode, lhs, rhs, opts)
     set(mode, lhs, rhs, opts)
-    local buf = opts and opts.buffer
+    -- buf — имя опции с nvim 0.12; прежнее buffer, которым ещё пользуются плагины, обещают
+    -- убрать в 0.15
+    local buf = opts and (opts.buf or opts.buffer)
     -- триггеры which-key ставит этой же функцией — на них не реагируем, иначе цикл
     if not buf or (opts.desc or ""):find("which-key-trigger", 1, true) then
       return

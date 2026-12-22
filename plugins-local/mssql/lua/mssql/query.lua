@@ -347,18 +347,18 @@ end
 ---занят под что угодно другое, а сменить подключение обычному файлу — значит
 ---перебить правила, по которым его выкладывают.
 local function map_keys(buf)
-  vim.keymap.set("n", "<leader>dx", "<cmd>SqlRun<cr>", { buffer = buf, desc = "Выполнить запрос" })
+  vim.keymap.set("n", "<leader>dx", "<cmd>SqlRun<cr>", { buf = buf, desc = "Выполнить запрос" })
   -- <F5> — одна клавиша на все режимы, чтобы не помнить, где какая; перекрывает
   -- глобальный <F5> из mssql.deploy, который в файле выкладывает. В insert через
   -- <leader> не дотянуться: <C-o><leader>dx не работает — триггер which-key съедает
   -- одноразовый normal-режим, и собранные клавиши допечатываются в буфер текстом.
   -- <cmd> выполняет запрос, не выходя из вставки и не сдвигая курсор.
-  vim.keymap.set({ "n", "i" }, "<F5>", "<cmd>SqlRun<cr>", { buffer = buf, desc = "Выполнить запрос" })
+  vim.keymap.set({ "n", "i" }, "<F5>", "<cmd>SqlRun<cr>", { buf = buf, desc = "Выполнить запрос" })
   vim.keymap.set(
     "n",
     "<leader>ds",
     "<cmd>SqlConn<cr>",
-    { buffer = buf, desc = "Сменить подключение запроса" }
+    { buf = buf, desc = "Сменить подключение запроса" }
   )
   -- q сохраняет запрос и закрывает его буфер совсем: он уже на диске, а висеть в
   -- bufferline после q ему незачем — вернуть можно через :SqlQueryFile <имя>.
@@ -389,7 +389,7 @@ local function map_keys(buf)
         pcall(vim.cmd, "bdelete " .. buf)
       end
     end
-  end, { buffer = buf, desc = "Закрыть буфер запроса" })
+  end, { buf = buf, desc = "Закрыть буфер запроса" })
 end
 
 ---Постоянный запрос открыт (BufReadPost) или сохранён (BufWritePost — строку
