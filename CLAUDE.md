@@ -95,11 +95,16 @@ or variable, which only shows up when the server rejects it.
   latest one). On a session switch it saves the old project on
   `DirChangedPre` and wipes its file buffers on `PersistenceLoadPre` —
   `:mksession` alone leaves them behind.
-- `colors/herdr.lua` — the default colorscheme (`lua/plugins/colorscheme.lua`):
-  Herdr's own graphite / paper palettes through base16-nvim, picked by
-  `background` and redrawn when it changes, so nvim matches the Herdr window.
-  The palettes are copied by hand (Herdr keeps its presets inside the binary):
-  re-take them if Herdr's theme changes.
+- `colors/herdr.lua` — the colorscheme on Windows (`lua/plugins/colorscheme.lua`
+  picks it by system): Herdr's own graphite / paper palettes through
+  base16-nvim, picked by `background` and redrawn when it changes, so nvim
+  matches the Herdr window. The palettes are copied by hand (Herdr keeps its
+  presets inside the binary): re-take them if Herdr's theme changes.
+- `colors/noctalia.lua` — the colorscheme on Linux, where noctalia shell sets
+  the colors: a wrapper over `lua/matugen.lua`, which noctalia generates and
+  refreshes with SIGUSR1 (don't edit or format it by hand).
+  `lua/plugins/base16.lua` belongs to the same setup and does nothing on
+  Windows.
 - `lua/plugins/herdr-nvim.lua` — in the nvim herdr-nvim starts (env
   `HERDR_WORKSPACE_ID`) the Snacks dashboard is off: it starts with no file and
   files are opened from herdr-nvim's tree. `session.lua` does not restore there
