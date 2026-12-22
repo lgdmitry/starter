@@ -534,3 +534,46 @@ describe("дополнение :SqlDeploy", function()
     eq(1, asked)
   end)
 end)
+
+describe("sqlcmd не запустился посреди пачки", function()
+  it("показывает выполненное и перечисляет, до чего не дошло", function()
+    vim.cmd("silent! only")
+    vim.cmd("silent! %bwipeout!")
+    vim.cmd("enew!")
+    local sql = t.fresh()
+    local log = t.stub_sql(sql, fx.SERVERS, fx.CONNS)
+    sql.ensure = function()
+      return true
+    end
+    local runs = 0
+    sql.sqlcmd = function(_, _, _, on_done)
+      runs = runs + 1
+      if runs == 2 then
+        return nil
+      end
+      on_done(0, "out " .. runs, false)
+      return {}
+    end
+    local shown
+    require("mssql.win").show = function(o)
+      shown = o
+    end
+    require("mssql.deploy").deploy_files({
+      fx.ROOT .. "/icsMaster/f_PRC.sql",
+      fx.ROOT .. "/ics_ua97/a_PRC.sql",
+    })
+    vim.wait(300, function()
+      return shown ~= nil
+    end)
+    eq(2, runs)
+    t.truthy(shown, "окно с выводом")
+    eq("out 1", shown.lines[2])
+    local note = log.notes[#log.notes]
+    eq(vim.log.levels.ERROR, note.level)
+    eq(
+      "не выложилось: f_PRC.sql / crocus_dev/icsMaster (sqlcmd не запустился)\n"
+        .. "не дошло до: a_PRC.sql / dgsql_dev/ics_ua97",
+      note.msg
+    )
+  end)
+end)

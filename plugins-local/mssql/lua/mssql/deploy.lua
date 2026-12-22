@@ -209,7 +209,11 @@ local function run_jobs(jobs)
       end)
     end)
     if not started then
-      done() -- процесс не запустился, колбэка не будет — гасим сами
+      -- колбэка не будет; дальше — как после шага с ошибкой, чтобы не пропал вывод
+      -- уже выполненных
+      failed = label(cur) .. " (sqlcmd не запустился)"
+      skipped = vim.tbl_map(label, vim.list_slice(steps, i + 1))
+      vim.schedule(finish)
     end
   end
   step(1)
