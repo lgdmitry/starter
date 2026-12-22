@@ -69,7 +69,7 @@ function M.header(ctx)
 end
 
 function M.parse_header(line)
-  local conn, db = (line or ""):match(HEADER)
+  local conn, db = sql.strip_bom(line or ""):match(HEADER)
   if conn then
     -- file = "", а не nil: pick берёт ctx.file or имя буфера, а имя постоянного
     -- запроса — не файл проекта
@@ -282,7 +282,7 @@ local function bind(buf, conn, database)
   -- BOM в первой строке снимаем до вставки: иначе после неё он окажется во второй
   -- строке, и сервер ответит «near '?'» (см. export_lines)
   local first = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
-  local bare = first:gsub("^\239\187\191", "")
+  local bare = sql.strip_bom(first)
   if M.parse_header(bare) then
     vim.api.nvim_buf_set_lines(buf, 0, 1, false, { header })
   else
@@ -506,7 +506,7 @@ local function pin(buf)
       -- BOM живёт в первой строке текстом (см. M.export): уехав во вторую строку под
       -- новую, он оказался бы посреди файла, и сервер ответил бы «near '?'»
       local first = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
-      local bare = first:gsub("^\239\187\191", "")
+      local bare = sql.strip_bom(first)
       local lines = { M.header({ conn = conn.name, db = db }) }
       if not bare:match(HEADER) then
         lines[2] = bare
@@ -551,8 +551,7 @@ end
 
 ---Цель из строки заголовка номер i; nil — строка не заголовок.
 local function header_at(all, i)
-  local text = all[i] or ""
-  return M.parse_header(i == 1 and text:gsub("^\239\187\191", "") or text)
+  return M.parse_header(all[i])
 end
 
 ---Строки буфера и диапазон команды. С выделением (opts.region, по элементу на строку
@@ -802,15 +801,12 @@ function M.export_text(text)
   return lines
 end
 
----Текст скрипта к выгрузке: BOM файла остаётся в первой строке текстом (в
----fileencodings нет ucs-bom). В начале входа sqlcmd его съедает, а после вставленной
----строки он — «Incorrect syntax near '?'». Снимаем все: бывают файлы и с двумя BOM
----подряд. SET NOCOUNT — без «(N rows affected)»: в таблице они только мешают.
+---Текст скрипта к выгрузке: BOM в первой строке бывает и текстом (см. sql.strip_bom).
+---В начале входа sqlcmd его съедает, а после вставленной строки он — «Incorrect syntax
+---near '?'». SET NOCOUNT — без «(N rows affected)»: в таблице они только мешают.
 local function export_lines(lines)
   lines = vim.list_extend({}, lines)
-  while (lines[1] or ""):sub(1, 3) == "\239\187\191" do
-    lines[1] = lines[1]:sub(4)
-  end
+  lines[1] = lines[1] and sql.strip_bom(lines[1])
   return vim.list_extend({ "SET NOCOUNT ON;" }, lines)
 end
 

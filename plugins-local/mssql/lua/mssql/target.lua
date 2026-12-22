@@ -91,7 +91,7 @@ function M.pinned(file)
   if not file or file == "" then
     return nil
   end
-  local conn, db = first_line(file):gsub("^\239\187\191", ""):match(M.HEADER)
+  local conn, db = sql.strip_bom(first_line(file)):match(M.HEADER)
   if conn then
     return { conn = conn, db = db }
   end
@@ -307,7 +307,7 @@ local function alter_rule(file)
   if not (rel and rel:match("^alter/")) then
     return nil
   end
-  local line = sql.read_file(file):gsub("^\239\187\191", ""):match("^[^\r\n]*")
+  local line = sql.strip_bom(sql.read_file(file)):match("^[^\r\n]*")
   local names = line:match("^%s*%-%-(.*)$")
   if not names then
     return false, ALTER_HINT

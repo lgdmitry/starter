@@ -404,3 +404,28 @@ describe("секции", function()
     eq(2, #log.steps)
   end)
 end)
+
+describe("несколько BOM в начале файла", function()
+  local BOM = "\239\187\191"
+  for count = 2, 3 do
+    local head = BOM:rep(count) .. "-- sqlquery: dgsql_test/datagroup"
+
+    it((":SqlDeploy идёт на подключение из заголовка, BOM — %d"):format(count), function()
+      local path = fx.ROOT .. "/ics_ua97/bom_PRC.sql"
+      vim.fn.writefile({ "select 0" }, path)
+      local log = deploy_buffer(path, { head, "select 1" })
+      eq({ "dgsql_test/datagroup" }, log.steps)
+      vim.cmd("silent! %bwipeout!")
+      os.remove(path)
+    end)
+
+    it((":SqlDeployFiles — тоже, BOM — %d"):format(count), function()
+      vim.cmd("silent! %bwipeout!")
+      local path = fx.ROOT .. "/ics_ua97/bom_PRC.sql"
+      vim.fn.writefile({ head, "select 1" }, path)
+      local log = deploy({ "ics_ua97/bom_PRC.sql" })
+      eq({ "dgsql_test/datagroup bom_PRC.sql" }, log.steps)
+      os.remove(path)
+    end)
+  end
+end)

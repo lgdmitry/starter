@@ -107,7 +107,9 @@ its own specs in `plugins-local/sqlkit/tests/` (`run.lua` there).
   (`mssql.query.sections`): the same query against dev and test in one file,
   answers in one window, each under its section's header. Sections run one
   after another (`<leader>dc` stops the rest); a selection starting mid-section
-  takes the header above it; an unknown connection in any header runs nothing;
+  takes the header above it; BOMs before a header don't hide it on any line
+  (concatenated files carry them mid-file); an unknown connection in any header
+  runs nothing;
   `!` ignores the headers and sends everything to the picked connection.
   `:SqlExport` and the batch export from a picker run sections the same way
   and write one file — a single section's answer as is, several under their
@@ -206,8 +208,8 @@ instead of by the rules.
 
 ## Target resolution
 
-A `-- sqlquery: conn/db` first line (the persistent query's header; a BOM
-before it is fine) beats every rule below, in any `.sql` file: `<leader>dd`,
+A `-- sqlquery: conn/db` first line (the persistent query's header; any number
+of BOMs before it is fine) beats every rule below, in any `.sql` file: `<leader>dd`,
 `K`, completion and the status line go to that connection and database without
 asking, and an `icsMaster` file is *not* copied to the repo's other servers.
 This is for one-off scripts kept outside a repo (a scratch folder), where the

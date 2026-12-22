@@ -378,3 +378,15 @@ describe("search_order", function()
     eq({ { "a" }, "p", false }, order({ "a" }, "p", ""))
   end)
 end)
+
+describe("несколько BOM в начале файла", function()
+  local BOM = "\239\187\191"
+  it("Alter/**: базу первой строки они не прячут", function()
+    local target = setup()
+    local path = ROOT .. "/Alter/Alter_2609/bom.sql"
+    vim.fn.writefile({ BOM:rep(2) .. "-- buh", "select 1" }, path)
+    local dbs, how = target.resolve_databases(path, conn("dgsql_dev"), CONNS)
+    os.remove(path)
+    eq({ "datagroup" }, dbs, how)
+  end)
+end)

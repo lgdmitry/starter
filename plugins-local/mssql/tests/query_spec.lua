@@ -689,6 +689,45 @@ describe(":SqlRun по секциям", function()
   )
 end)
 
+describe("несколько BOM перед заголовком", function()
+  local BOM = "\239\187\191"
+
+  local function run(lines)
+    local q = setup()
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+    local sql = require("mssql.conn")
+    sql.ensure = function()
+      return true
+    end
+    local runs = {}
+    sql.run = function(o, cb)
+      runs[#runs + 1] = o.conn.name .. "/" .. o.db
+      cb(0, "n\n1\n")
+    end
+    require("mssql.win").show = function() end
+    q.run({ range = 0, bang = false })
+    vim.cmd("silent edit!")
+    return runs
+  end
+
+  for count = 2, 3 do
+    it((":SqlRun идёт на подключение из заголовка, BOM — %d"):format(count), function()
+      eq({ "dgsql_test/datagroup" }, run({ BOM:rep(count) .. "-- sqlquery: dgsql_test/datagroup", "select 1" }))
+    end)
+  end
+
+  it("заголовок с BOM в середине файла начинает секцию", function()
+    for count = 1, 2 do
+      local header = BOM:rep(count) .. "-- sqlquery: dgsql_test/datagroup"
+      eq(
+        { "dgsql_dev/datagroup", "dgsql_test/datagroup" },
+        run({ "-- sqlquery: dgsql_dev/datagroup", "select 1", header, "select 2" }),
+        "BOM — " .. count
+      )
+    end
+  end)
+end)
+
 describe(":SqlConn в обычном файле", function()
   it("записывает цель первой строкой, повторно — заменяет", function()
     local q = setup()
