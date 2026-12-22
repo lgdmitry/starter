@@ -749,7 +749,7 @@ end
 ---окном. По очереди, а не разом: крутилка одна, и <leader>dc обрывает цепочку целиком
 ---(после отмены колбэк sql.run не зовётся, и следующая секция не стартует).
 local function run_sections(sections, file)
-  local answers = {}
+  local answers, origin = {}, sqlwin.origin()
   local function step(i)
     local s = sections[i]
     if not s then
@@ -761,6 +761,7 @@ local function run_sections(sections, file)
         ctx = { file = file, conn = first.conn.name, db = first.db },
         filetype = "",
         bottom = true,
+        origin = origin,
       })
     end
     sql.run({
@@ -825,6 +826,7 @@ function M.run(opts)
   end
 
   pick(opts.bang, function(conn, database, file)
+    local origin = sqlwin.origin()
     sql.run({
       conn = conn,
       db = database,
@@ -845,6 +847,7 @@ function M.run(opts)
         ctx = { file = file, conn = conn.name, db = database },
         filetype = "",
         bottom = true,
+        origin = origin,
       })
     end)
   end)
@@ -891,7 +894,7 @@ end
 ---done(true) — файл записан.
 ---@param parts { conn: table, db: string, lines: string[] }[]
 local function export_to(parts, path, file, done)
-  local answers = {}
+  local answers, origin = {}, sqlwin.origin()
   local function output()
     return #parts == 1 and answers[1].text or join_answers(answers)
   end
@@ -933,6 +936,7 @@ local function export_to(parts, path, file, done)
           ctx = { file = file, conn = conn.name, db = database },
           filetype = "",
           bottom = true,
+          origin = origin,
         })
         return done(false)
       end

@@ -374,6 +374,8 @@ local function lookup(o, i)
     end
     return notify(o.title .. ": не найден в " .. table.concat(o.dbs, ", "), vim.log.levels.WARN)
   end
+  -- снимается один раз на команду: пока ищут по базам, уход должен считаться от запуска
+  o.origin = o.origin or sqlwin.origin()
   sql.run({ conn = o.conn, db = db, opts = o.opts }, function(code, text)
     if not_found(text) then
       return lookup(o, i + 1)
@@ -388,6 +390,7 @@ local function lookup(o, i)
       ctx = { file = o.file, conn = o.conn.name, db = db },
       filetype = o.filetype,
       bottom = o.bottom,
+      origin = o.origin,
     })
   end)
 end
@@ -443,6 +446,8 @@ function M.define(opts)
     local id = name:match("^%d+$")
     if id then
       local first, second = message_job(conn, dbs, file, id), enum_job(conn, dbs, file, id)
+      first.origin = sqlwin.origin()
+      second.origin = first.origin
       if not message_context(col) then
         first, second = second, first
       end
@@ -571,6 +576,7 @@ function M.usages(opts)
     local query = "set nocount on;\n" .. table.concat(parts, "\nunion all\n") .. "\norder by 1, 2;"
     local title = "usages of " .. text
     local where = table.concat(dbs, ",")
+    local origin = sqlwin.origin()
     sql.run({
       conn = conn,
       db = dbs[1],
@@ -592,6 +598,7 @@ function M.usages(opts)
         ctx = { file = file, conn = conn.name, db = dbs[1] },
         filetype = "",
         bottom = true,
+        origin = origin,
       })
     end)
   end)

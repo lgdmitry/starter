@@ -212,3 +212,135 @@ describe("q в единственном окне", function()
     eq(nil, vim.b.sqlwin)
   end)
 end)
+
+describe("ответ не отбирает фокус", function()
+  ---nvim_get_mode на время fn отвечает mode.
+  local function in_mode(mode, blocking, fn)
+    local get_mode = vim.api.nvim_get_mode
+    vim.api.nvim_get_mode = function()
+      return { mode = mode, blocking = blocking }
+    end
+    local ok, err = pcall(fn)
+    vim.api.nvim_get_mode = get_mode
+    assert(ok, err)
+  end
+
+  local function show(sqlwin, origin, o)
+    sqlwin.show(
+      vim.tbl_extend("force", { kind = "query", title = "a", text = "1", bottom = true, origin = origin }, o or {})
+    )
+  end
+
+  ---Окно ответа во вкладке tab (окно одно).
+  local function answer(tab)
+    local found = {}
+    for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tab or 0)) do
+      if vim.b[vim.api.nvim_win_get_buf(win)].sqlwin then
+        found[#found + 1] = win
+      end
+    end
+    eq(1, #found, "окон ответа")
+    return found[1], vim.api.nvim_win_get_buf(found[1])
+  end
+
+  it("не ушёл — курсор в ответе, как раньше", function()
+    local sqlwin = reset()
+    local origin = sqlwin.origin()
+    show(sqlwin, origin)
+    eq(answer(), vim.api.nvim_get_current_win())
+  end)
+  it(
+    "ушёл в другое окно — ответ снизу во всю ширину, фокус на месте",
+    function()
+      local sqlwin, main = reset()
+      local origin = sqlwin.origin()
+      vim.cmd("vsplit")
+      local other = vim.api.nvim_get_current_win()
+      local entered = 0
+      local au = vim.api.nvim_create_autocmd("WinEnter", {
+        callback = function()
+          entered = entered + 1
+        end,
+      })
+      show(sqlwin, origin, { text = string.rep("x\n", 7), filetype = "" })
+      vim.api.nvim_del_autocmd(au)
+      eq(other, vim.api.nvim_get_current_win())
+      eq(0, entered, "WinEnter")
+      local win, buf = answer()
+      eq(8, vim.api.nvim_win_get_height(win))
+      eq(main, vim.b[buf].sqlwin.from)
+      eq(vim.o.columns, vim.api.nvim_win_get_width(win), "снизу во всю ширину")
+      -- окно ответа уже есть — обновляется оно
+      show(sqlwin, origin, { title = "b", text = "2" })
+      eq(win, (answer()))
+      eq({ "2" }, t.lines(vim.api.nvim_win_get_buf(win)))
+      eq(other, vim.api.nvim_get_current_win())
+    end
+  )
+  it(
+    "ушёл в другую вкладку — ответ в исходной, вкладка не меняется",
+    function()
+      local sqlwin = reset()
+      vim.cmd("silent! tabonly")
+      local origin = sqlwin.origin()
+      local home = vim.api.nvim_get_current_tabpage()
+      vim.cmd("tabnew")
+      local tab = vim.api.nvim_get_current_tabpage()
+      show(sqlwin, origin)
+      eq(tab, vim.api.nvim_get_current_tabpage())
+      eq(1, #vim.api.nvim_tabpage_list_wins(tab))
+      answer(home)
+      vim.cmd("tabonly")
+    end
+  )
+  it(
+    "исходное окно закрыли — рядом с обычным окном текущей вкладки",
+    function()
+      local sqlwin = reset()
+      vim.cmd("vsplit")
+      local origin = sqlwin.origin()
+      vim.cmd("close")
+      local left = vim.api.nvim_get_current_win()
+      local float = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), true, {
+        relative = "editor",
+        row = 1,
+        col = 1,
+        width = 10,
+        height = 3,
+      })
+      show(sqlwin, origin)
+      eq(float, vim.api.nvim_get_current_win())
+      local _, buf = answer()
+      eq(left, vim.b[buf].sqlwin.from)
+      vim.api.nvim_win_close(float, true)
+    end
+  )
+  it("режим не normal или ввод заблокирован — тоже ушёл", function()
+    for _, case in ipairs({ { "i", false }, { "v", false }, { "c", false }, { "n", true } }) do
+      local sqlwin, main = reset()
+      local origin = sqlwin.origin()
+      in_mode(case[1], case[2], function()
+        show(sqlwin, origin)
+      end)
+      eq(main, vim.api.nvim_get_current_win(), case[1])
+    end
+  end)
+  it(
+    "запуск из insert без правок — ответ забирает фокус, с правками — нет",
+    function()
+      local sqlwin, main = reset()
+      local origin
+      in_mode("i", false, function()
+        origin = sqlwin.origin()
+        show(sqlwin, origin)
+      end)
+      eq(answer(), vim.api.nvim_get_current_win())
+      vim.api.nvim_set_current_win(main)
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, { "typed" })
+      in_mode("i", false, function()
+        show(sqlwin, origin)
+      end)
+      eq(main, vim.api.nvim_get_current_win())
+    end
+  )
+end)

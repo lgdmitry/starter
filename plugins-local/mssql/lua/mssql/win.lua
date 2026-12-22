@@ -37,7 +37,7 @@ local function remember(buf)
       break
     end
     local old = history[i]
-    if vim.fn.bufwinid(old) == -1 then
+    if #vim.fn.win_findbuf(old) == 0 then
       pcall(vim.api.nvim_buf_delete, old, { force = true })
       extra = extra - 1
     end
@@ -51,7 +51,7 @@ end
 local function set_name(buf, name)
   for _, other in ipairs(vim.api.nvim_list_bufs()) do
     if other ~= buf and vim.api.nvim_buf_get_name(other) == name then
-      if vim.fn.bufwinid(other) == -1 then
+      if #vim.fn.win_findbuf(other) == 0 then
         pcall(vim.api.nvim_buf_delete, other, { force = true })
       else
         name = ("%s (%d)"):format(name, buf)
@@ -74,9 +74,9 @@ local function slot_of(o)
   return o.bottom and "bottom" or "side"
 end
 
----Окно на нужном месте, если оно ещё открыто в этой вкладке.
-local function window_of(slot)
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+---Окно на нужном месте, если оно ещё открыто во вкладке tab (по умолчанию — в этой).
+local function window_of(slot, tab)
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(tab or 0)) do
     local w = vim.b[vim.api.nvim_win_get_buf(win)].sqlwin
     if w and w.slot == slot then
       return win
@@ -160,6 +160,114 @@ function M.leave_answer()
   end
 end
 
+---Откуда ушёл запрос. Снимают перед запуском sqlcmd, а M.show по этому решает, ждёт ли
+---пользователь ответа там же.
+---@return { win: integer, buf: integer, mode: string, tick: integer }
+function M.origin()
+  local buf = vim.api.nvim_get_current_buf()
+  return {
+    win = vim.api.nvim_get_current_win(),
+    buf = buf,
+    mode = vim.api.nvim_get_mode().mode,
+    tick = vim.api.nvim_buf_get_changedtick(buf),
+  }
+end
+
+---Ушёл ли пользователь: в другом окне (в том числе в пикере или lazygit), не в normal
+---или посреди ввода, которого от него ждёт nvim. Запуск из insert, после которого ничего
+---не набрано, — не уход: <F5> нажали и ждут ответ.
+local function has_left(origin)
+  if vim.api.nvim_get_current_win() ~= origin.win then
+    return true
+  end
+  local now = vim.api.nvim_get_mode()
+  if now.blocking then
+    return true
+  end
+  if now.mode == "n" or now.mode == "nt" then
+    return false
+  end
+  return not (
+    origin.mode:match("^i")
+    and vim.api.nvim_buf_is_valid(origin.buf)
+    and vim.api.nvim_buf_get_changedtick(origin.buf) == origin.tick
+  )
+end
+
+local function is_floating(win)
+  return vim.api.nvim_win_get_config(win).relative ~= ""
+end
+
+---Окно, рядом с которым показывать ответ ушедшему: исходное, а если его закрыли —
+---обычное окно текущей вкладки.
+local function anchor(origin)
+  if vim.api.nvim_win_is_valid(origin.win) and not is_floating(origin.win) then
+    return origin.win
+  end
+  local wins = { vim.api.nvim_get_current_win() }
+  vim.list_extend(wins, vim.api.nvim_tabpage_list_wins(0))
+  for _, win in ipairs(wins) do
+    if not is_floating(win) then
+      return win
+    end
+  end
+end
+
+---Окно под ответ, не трогая фокус, режим и вкладку: готовое во вкладке ref или новое
+---рядом. noautocmd обязателен: picker из snacks закрывается по WinEnter.
+local function window_aside(buf, ref, slot, bottom)
+  local tab = vim.api.nvim_win_get_tabpage(ref)
+  local win = window_of(slot, tab)
+  if win then
+    return win
+  end
+  local paired = slot == "aside" and "bottom" or slot == "bottom" and "aside"
+  local beside = paired and window_of(paired, tab)
+  local split
+  if beside then
+    split = slot == "aside" and "right" or "left"
+  elseif bottom then
+    split = "below"
+  else
+    split = vim.o.splitright and "right" or "left"
+  end
+  local config = { split = split, win = beside or ref, noautocmd = true }
+  if split == "below" and tab == vim.api.nvim_get_current_tabpage() then
+    -- во всю ширину, как :botright при обычном показе: так умеет только отрицательный win и
+    -- только в текущей вкладке. Из ref — потому что настройки новое окно берёт у текущего, а
+    -- им может быть поле ввода пикера
+    config.win = -1
+    return vim.api.nvim_win_call(ref, function()
+      return vim.api.nvim_open_win(buf, false, config)
+    end)
+  end
+  return vim.api.nvim_open_win(buf, false, config)
+end
+
+---Положить ответ в текущее окно.
+local function fill(buf, o, lines, slot, from)
+  -- nvim_win_set_buf сам ставит метку в списке переходов окна: <C-o> вернёт прошлый ответ
+  vim.api.nvim_win_set_buf(0, buf)
+  vim.bo[buf].buftype = "nofile"
+  vim.bo[buf].bufhidden = "hide"
+  vim.bo[buf].swapfile = false
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
+  vim.bo[buf].modifiable = false
+  vim.b[buf].sqlwin = { kind = o.kind, slot = slot, from = from }
+  vim.b[buf].sqlctx = o.ctx
+  vim.bo[buf].filetype = o.filetype or "sql"
+  keys(buf)
+  set_name(buf, "sql://" .. o.title)
+  remember(buf)
+  -- рядом с результатом высоту не трогаем: она у них общая, и короткий список
+  -- сплющил бы результат
+  local paired = slot == "aside" and "bottom" or slot == "bottom" and "aside"
+  if o.bottom and not (paired and window_of(paired)) then
+    vim.api.nvim_win_set_height(0, math.min(20, math.max(5, #lines + 1)))
+  end
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+end
+
 ---@param o table
 ---  kind     — что показано: object / message / query / deploy (на выбор окна не
 ---             влияет, окно выбирает bottom)
@@ -170,14 +278,30 @@ end
 ---  bottom   — нижний сплит вместо вертикального: так показывают то, что читают как
 ---             вывод, а не как файл (текст сообщения, результат запроса, деплой)
 ---  focus    — оставлять ли курсор в окне ответа (по умолчанию да)
+---  origin   — откуда ушёл запрос (M.origin): если пользователь оттуда ушёл, ответ
+---             показывается без перехода в него
 function M.show(o)
   local lines = o.lines or vim.split(o.text or "", "\n")
   while #lines > 0 and lines[#lines]:match("^%s*$") do
     table.remove(lines)
   end
 
-  local from = vim.api.nvim_get_current_win()
   local slot = slot_of(o)
+  local buf = vim.api.nvim_create_buf(false, true)
+  if o.origin and has_left(o.origin) then
+    local ref = anchor(o.origin)
+    local win = window_aside(buf, ref, slot, o.bottom)
+    local from = ref
+    if win == ref then
+      from = (vim.b[vim.api.nvim_win_get_buf(win)].sqlwin or {}).from or ref
+    end
+    -- nvim_win_call окно не переключает и WinEnter не шлёт
+    return vim.api.nvim_win_call(win, function()
+      fill(buf, o, lines, slot, from)
+    end)
+  end
+
+  local from = vim.api.nvim_get_current_win()
   local win = window_of(slot)
   -- Куда вернуть курсор по q. Само окно ответа origin'ом быть не может: K внутри него
   -- переиспользует это же окно, и тогда q возвращал бы в него же — наследуем прошлый.
@@ -201,26 +325,7 @@ function M.show(o)
     vim.cmd("vsplit")
   end
 
-  local buf = vim.api.nvim_create_buf(false, true)
-  -- nvim_win_set_buf сам ставит метку в списке переходов окна: <C-o> вернёт прошлый ответ
-  vim.api.nvim_win_set_buf(0, buf)
-  vim.bo[buf].buftype = "nofile"
-  vim.bo[buf].bufhidden = "hide"
-  vim.bo[buf].swapfile = false
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  vim.bo[buf].modifiable = false
-  vim.b[buf].sqlwin = { kind = o.kind, slot = slot, from = from }
-  vim.b[buf].sqlctx = o.ctx
-  vim.bo[buf].filetype = o.filetype or "sql"
-  keys(buf)
-  set_name(buf, "sql://" .. o.title)
-  remember(buf)
-  -- рядом с результатом высоту не трогаем: она у них общая, и короткий список
-  -- сплющил бы результат
-  if o.bottom and not (paired and window_of(paired)) then
-    vim.api.nvim_win_set_height(0, math.min(20, math.max(5, #lines + 1)))
-  end
-  vim.api.nvim_win_set_cursor(0, { 1, 0 })
+  fill(buf, o, lines, slot, from)
   if o.focus == false and vim.api.nvim_win_is_valid(from) then
     vim.api.nvim_set_current_win(from)
   else

@@ -39,7 +39,11 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   replaces its older answer). `b:sqlctx` in them keeps file/conn/db, so `K`,
   `:SqlRows`, `:SqlRun` inside a result window go where the result came from.
   A focused result window always starts in normal mode, even when `<F5>` was
-  pressed in insert.
+  pressed in insert. The answer doesn't take the focus if you have left while
+  `sqlcmd` was running — another window (a picker, lazygit), a mode other than
+  normal, or a pending prompt (still in insert with nothing typed since the
+  launch doesn't count): it is then opened or updated beside the window the
+  query came from, in its tab (`mssql.win.origin`).
 - `plugins-local/mssql/lua/mssql/deploy.lua` — `:SqlDeploy` (`<leader>dd`,
   `<F5>` in normal/insert): deploy the current `.sql` file (the keys are global,
   so on any other file it only warns — the buffer is not even saved;

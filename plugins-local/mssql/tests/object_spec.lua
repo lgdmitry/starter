@@ -259,3 +259,23 @@ describe("составные имена", function()
     eq("my table_*.sql", glob)
   end)
 end)
+
+describe("пока шёл sqlcmd, пользователь ушёл", function()
+  it("ответ K не отбирает фокус", function()
+    local answer
+    vim.wait(100) -- ответы прошлых тестов, ещё стоящие в очереди
+    local obj = setup(function(on_done)
+      answer = on_done
+      return {}
+    end)
+    obj.define({ fargs = { "dbo.x" } })
+    vim.cmd("vsplit")
+    local other = vim.api.nvim_get_current_win()
+    answer(0, "create procedure dbo.x", false)
+    vim.wait(200, function()
+      return #vim.api.nvim_tabpage_list_wins(0) == 3
+    end)
+    eq(3, #vim.api.nvim_tabpage_list_wins(0))
+    eq(other, vim.api.nvim_get_current_win())
+  end)
+end)

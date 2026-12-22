@@ -147,7 +147,7 @@ local function run_jobs(jobs)
       .. s.database
   end
 
-  local lines = {}
+  local lines, origin = {}, sqlwin.origin()
   local failed, skipped = nil, {}
   local cancelled = false
   local function finish()
@@ -163,6 +163,7 @@ local function run_jobs(jobs)
         -- курсор остаётся в файле, если деплой прошёл, и переходит в вывод,
         -- если sqlcmd вернул ошибку — её сразу надо читать
         focus = failed ~= nil,
+        origin = origin,
       })
     end
     if cancelled then
