@@ -1,5 +1,5 @@
 -- Группа <leader>d: у LazyVim это debug, но extra с dap не подключён, так что группа
--- пустая — занимаем её под свой SQL-слой (:SqlDeploy, :SqlQuery и прочее). Дописываем
+-- пустая — занимаем её под свой SQL-слой (:SqlDeploy, :SqlRun и прочее). Дописываем
 -- в конец opts.spec, а не задаём spec целиком: списки при слиянии заменяются, и мы бы
 -- снесли все остальные имена групп LazyVim.
 --
@@ -88,8 +88,6 @@ return {
       { "<leader>dd", icon = icon("󰕒", "azure") },
       { "<leader>dD", icon = icon("󰕒", "azure") },
       { "<leader>dC", icon = icon("󰕒", "azure") },
-      { "<leader>dq", icon = icon("󰆼", "azure") },
-      { "<leader>dQ", icon = icon("󰆼", "azure") },
       { "<leader>dt", icon = icon("󰆓", "azure") },
       { "<leader>dT", icon = icon("󰆓", "azure") },
       { "<leader>ds", icon = icon("󰒍", "yellow") },

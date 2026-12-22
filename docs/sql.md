@@ -62,10 +62,10 @@ knows nothing about dadbod, `sqlcmd` or connections, and has its own specs in
   inspect an object in the database, find where a name is used, open the
   object's file in the repo. Replaces what SQLTools used to do in Sublime
   (`desc table` / `desc function` / `show records` / `show enum`).
-- `plugins-local/mssql/lua/mssql/query.lua` — `:SqlQuery` (`<leader>dq`): a scratch query
-  buffer bound to the connection and database of the current file;
-  `:SqlQueryFile [name]` (`<leader>dt`; not `<leader>dp` — that is LazyVim's
-  profiler group): a new persistent one every time, opened in the current
+- `plugins-local/mssql/lua/mssql/query.lua` — `:SqlQueryFile [name]`
+  (`<leader>dt`; not `<leader>dp` — that is LazyVim's profiler group): a query
+  buffer bound to the connection and database of the current file, a new
+  persistent one every time, opened in the current
   window (from a result window — in the window the result came from, not over
   the result) — a file `stdpath("data")/sqlquery/conn@db.sql` (`conn@db~N.sql` when
   taken; older ones are reopened by name, `:SqlQueryFile <Tab>`) whose first line
@@ -76,9 +76,8 @@ knows nothing about dadbod, `sqlcmd` or connections, and has its own specs in
   current query buffer and renames an auto-named file; in an ordinary `.sql`
   file it writes (or replaces) a `-- sqlquery: conn/db` first line instead —
   the file's pinned target, see "Target resolution".
-  `q` in a query buffer goes back to the previous buffer; a scratch query stays
-  hidden for the next `<leader>dq`, a persistent one is saved and deleted. On
-  `q` an empty persistent query (only the `-- sqlquery:` line) is removed from
+  `q` in a query buffer saves it, closes it and goes back to the previous
+  buffer. An empty query (only the `-- sqlquery:` line) is removed from
   disk, and an auto-named one gets a label from the query (`mssql.query.slug`:
   a leading `--` comment, else the first object after
   `from`/`join`/`exec`/`update`/`into`) — `conn@db~Orders.sql`, so it can be
@@ -87,8 +86,8 @@ knows nothing about dadbod, `sqlcmd` or connections, and has its own specs in
   last only for the day:
   `setup()` removes those not modified since the start of today (open ones
   excepted); files named by hand stay until removed.
-  Both kinds carry `b:sqlctx`, so a query buffer opened from a query buffer
-  inherits its connection instead of the rules.
+  A query buffer carries `b:sqlctx`, so a query opened from it inherits its
+  connection instead of the rules.
   `:SqlRun` (`<leader>dx`, or `<F5>` in any mode, insert included — it
   overrides the deploy `<F5>` in query buffers) runs it, or the visual
   selection in any sql buffer. A `-- sqlquery: conn/db` line *below* the
@@ -177,8 +176,8 @@ knows nothing about dadbod, `sqlcmd` or connections, and has its own specs in
   `config.sqldbs` has read the passwords, so `sqlcmd` asked for one.
 
 Every command takes `!` (and has an uppercase-key twin: `<leader>dD`,
-`<leader>dQ`, `<leader>dU`, `gK`) to pick the connection by hand instead of
-by the rules.
+`<leader>dT`, `<leader>dO`, `<leader>dU`, `gK`) to pick the connection by hand
+instead of by the rules.
 
 ## Target resolution
 

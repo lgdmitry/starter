@@ -1,4 +1,4 @@
--- :SqlQuery / :SqlQueryFile / :SqlRun — черновик запроса рядом с процедурой и его выполнение.
+-- :SqlQueryFile / :SqlRun — запрос рядом с процедурой и его выполнение.
 --
 -- Дырка, которую они закрывают: :SqlDeploy выкладывает файл целиком, :SqlDef/:SqlRows
 -- показывают объект — а разового «а что вернёт вот этот select» не было, и приходилось
@@ -11,23 +11,18 @@
 -- Здесь и вход (-f i:65001), и выход (mssql.conn.output_to_utf8) под нашим контролем,
 -- а подключение с базой берутся те же, что у :SqlDeploy для этого файла.
 --
--- Буферы запроса двух видов (b:sqlquery):
---   "scratch" — временный, живёт до выхода из nvim, один на пару подключение/база;
---   "file"    — постоянный: файл в M.dir, переживает перезапуск и сессии. Подключение
---               записано в нём первой строкой (`-- sqlquery: conn/db`) — b:sqlctx
---               в файле не сохранишь, а строку видно, её можно поправить руками (после
---               :w она перечитывается), и файл при копировании уносит её с собой.
---               Имя файла — `conn@db.sql` (`~N` при совпадении), :SqlConn
---               переименовывает файл вслед за подключением, q добавляет метку из
---               запроса (`conn@db~orders.sql`), а пустой — стирает.
--- Оба привязаны к подключению через b:sqlctx, как и окна ответа, поэтому новый буфер
--- запроса, открытый из буфера запроса, берёт подключение текущего, а не правила.
+-- Запрос — постоянный (b:sqlquery = "file"): файл в M.dir, он переживает перезапуск и
+-- сессии. Подключение записано в нём первой строкой (`-- sqlquery: conn/db`) — b:sqlctx
+-- в файле не сохранишь, а строку видно, её можно поправить руками (после :w она
+-- перечитывается), и файл при копировании уносит её с собой. Имя файла — `conn@db.sql`
+-- (`~N` при совпадении), :SqlConn переименовывает файл вслед за подключением, q
+-- добавляет метку из запроса (`conn@db~orders.sql`), а пустой — стирает.
+-- К подключению запрос привязан через b:sqlctx, как и окна ответа, поэтому новый,
+-- заведённый из него, берёт подключение текущего, а не правила.
 --
 -- Клавиши глобальные (группа <leader>d, см. plugins/which-key.lua):
---   <leader>dq   — открыть временный буфер запроса для подключения/базы текущего файла
---   <leader>dQ   — то же, но подключение и база спрашиваются
---   <leader>dt   — завести новый постоянный запрос для подключения/базы текущего файла
---                  (в самом постоянном запросе — к его паре); занятое имя — ~2, ~3…
+--   <leader>dt   — завести новый запрос для подключения/базы текущего файла
+--                  (в самом запросе — к его паре); занятое имя — ~2, ~3…
 --   <leader>dT   — то же, но подключение и база спрашиваются
 --   (не <leader>dp: у LazyVim это группа profiler — <leader>dpp, <leader>dph, <leader>dps)
 --   <leader>dx   — выполнить выделенное (в визуальном режиме)
@@ -41,9 +36,9 @@
 --   <F5>         — то же, что <leader>dx, но и в режиме вставки (в буфере запроса;
 --                  в остальных <F5> выкладывает файл, см. mssql.deploy)
 -- В самом буфере запроса <leader>dx работает и в обычном режиме — на весь буфер,
--- <leader>ds (:SqlConn) меняет его подключение и базу, а q закрывает окно, как и в окне
--- с ответом (ценой записи макросов: в черновике запроса она нужна реже, чем закрыть его
--- тем же движением, что и ответ); постоянный запрос q сохраняет и закрывает совсем. С ! (:SqlQuery!, :SqlRun!) спрашиваются подключение и база.
+-- <leader>ds (:SqlConn) меняет его подключение и базу, а q сохраняет и закрывает его
+-- (ценой записи макросов: в запросе она нужна реже, чем закрыть его тем же движением,
+-- что и ответ). С ! (:SqlQueryFile!, :SqlRun!) спрашиваются подключение и база.
 -- Строка `-- sqlquery: conn/db` ниже первой начинает секцию со своим подключением —
 -- :SqlRun выполняет секции каждую там, а ответы показывает одним окном (M.sections).
 
@@ -207,18 +202,6 @@ function M.prune(now)
   end
 end
 
----Есть ли ради чего делить окно: хоть один залистованный буфер с файлом. На пустом
----старте (дашборд, [No Name]) вертикальный сплит только режет экран пополам ради
----пустоты — там черновик занимает текущее окно.
-local function has_open_files()
-  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.bo[buf].buflisted and vim.api.nvim_buf_get_name(buf) ~= "" then
-      return true
-    end
-  end
-  return false
-end
-
 ---Буфер с таким именем. Не bufnr(): тот понимает имя как шаблон, а в путях и именах
 ---подключений бывают его спецсимволы.
 local function buf_by_name(name)
@@ -227,21 +210,6 @@ local function buf_by_name(name)
     if vim.fs.normalize(vim.api.nvim_buf_get_name(buf)):lower() == name then
       return buf
     end
-  end
-end
-
----Имя временного буфера. Два временных на одну пару бывают (второй переключили
----:SqlConn туда, где уже был первый), а имя буфера обязано быть уникальным — E95.
-local function scratch_name(buf, conn, database)
-  local base = ("sqlquery://%s/%s"):format(conn, database)
-  local name, n = base, 1
-  while true do
-    local other = buf_by_name(name)
-    if not other or other == buf then
-      return name
-    end
-    n = n + 1
-    name = ("%s#%d"):format(base, n)
   end
 end
 
@@ -267,39 +235,35 @@ local function move(buf, new)
 end
 
 ---Привязать буфер запроса к подключению и базе. b:sqlctx — та же переменная, что у окон
----с ответом (mssql.win): благодаря ей K, <leader>dr и новый <leader>dq отсюда
+---с ответом (mssql.win): благодаря ей K, <leader>dr и новый <leader>dt отсюда
 ---идут в эту же базу, а не в ту, которую вычислили бы по имени буфера; b:db — для
 ---дополнения таблиц и колонок (vim-dadbod-completion).
-local function bind(buf, conn, database, file)
-  local ctx = { file = file or "", conn = conn.name, db = database }
+local function bind(buf, conn, database)
+  local ctx = { file = "", conn = conn.name, db = database }
   vim.b[buf].sqlctx = ctx
   vim.b[buf].db = sql.with_database(conn.url, database)
-  if vim.b[buf].sqlquery == "scratch" then
-    pcall(vim.api.nvim_buf_set_name, buf, scratch_name(buf, conn.name, database))
-  elseif vim.b[buf].sqlquery == "file" then
-    local header = M.header(ctx)
-    -- BOM в первой строке снимаем до вставки: иначе после неё он окажется во второй
-    -- строке, и сервер ответит «near '?'» (см. export_lines)
-    local first = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
-    local bare = first:gsub("^\239\187\191", "")
-    if M.parse_header(bare) then
-      vim.api.nvim_buf_set_lines(buf, 0, 1, false, { header })
-    else
-      vim.api.nvim_buf_set_lines(buf, 0, 1, false, { header, bare })
-    end
-    -- сразу на диск: иначе смена подключения потерялась бы вместе с несохранённым
-    -- буфером, а следующий запуск пошёл бы по старой строке
-    local old = vim.fs.normalize(vim.api.nvim_buf_get_name(buf))
-    local name = vim.fn.fnamemodify(old, ":t:r")
-    move(buf, is_auto(name) and auto_path(conn.name, database, old, slug_of(name)) or old)
+  local header = M.header(ctx)
+  -- BOM в первой строке снимаем до вставки: иначе после неё он окажется во второй
+  -- строке, и сервер ответит «near '?'» (см. export_lines)
+  local first = vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] or ""
+  local bare = first:gsub("^\239\187\191", "")
+  if M.parse_header(bare) then
+    vim.api.nvim_buf_set_lines(buf, 0, 1, false, { header })
+  else
+    vim.api.nvim_buf_set_lines(buf, 0, 1, false, { header, bare })
   end
+  -- сразу на диск: иначе смена подключения потерялась бы вместе с несохранённым
+  -- буфером, а следующий запуск пошёл бы по старой строке
+  local old = vim.fs.normalize(vim.api.nvim_buf_get_name(buf))
+  local name = vim.fn.fnamemodify(old, ":t:r")
+  move(buf, is_auto(name) and auto_path(conn.name, database, old, slug_of(name)) or old)
   -- дополнение запомнило таблицы прошлой базы
   if vim.fn.exists("*vim_dadbod_completion#fetch") == 1 then
     pcall(vim.fn["vim_dadbod_completion#fetch"], buf)
   end
 end
 
----Клавиши обоих видов буфера запроса. Только здесь, а не в любом sql-буфере:
+---Клавиши буфера запроса. Только здесь, а не в любом sql-буфере:
 ---«выполнить весь буфер» в файле процедуры означало бы :SqlDeploy, q в обычном файле
 ---занят под что угодно другое, а сменить подключение обычному файлу — значит
 ---перебить правила, по которым его выкладывают.
@@ -317,73 +281,36 @@ local function map_keys(buf)
     "<cmd>SqlConn<cr>",
     { buffer = buf, desc = "Сменить подключение запроса" }
   )
-  -- временный буфер остаётся жить (bufhidden=hide) и вернётся тем же <leader>dq;
-  -- постоянный сохраняется и закрывается совсем — он уже на диске, а висеть в
-  -- bufferline после q ему незачем: вернуть можно через :SqlQueryFile <имя>
-  -- Пустой постоянный запрос (одна строка подключения) по q стирается с диска: его
-  -- заводили и передумали, а в :SqlQueryFile <Tab> он только мешал бы. Непустой с
-  -- автоматическим именем получает метку из запроса (M.slug) — conn@db~N потом не
-  -- отличить друг от друга.
+  -- q сохраняет запрос и закрывает его буфер совсем: он уже на диске, а висеть в
+  -- bufferline после q ему незачем — вернуть можно через :SqlQueryFile <имя>.
+  -- Пустой запрос (одна строка подключения) по q стирается с диска: его заводили и
+  -- передумали, а в :SqlQueryFile <Tab> он только мешал бы. Непустой с автоматическим
+  -- именем получает метку из запроса (M.slug) — conn@db~N потом не отличить друг от друга.
   vim.keymap.set("n", "q", function()
-    local file = vim.b[buf].sqlquery == "file"
     local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-    local empty = file and M.is_empty(lines)
+    local empty = M.is_empty(lines)
     local path = vim.fs.normalize(vim.api.nvim_buf_get_name(buf))
-    if file and not empty then
+    if not empty then
       local ctx = vim.b[buf].sqlctx or {}
       local name = vim.fn.fnamemodify(path, ":t:r")
       local slug = is_auto(name) and ctx.conn and ctx.db and M.slug(lines)
       move(buf, slug and auto_path(ctx.conn, ctx.db, path, slug) or path)
     end
-    -- постоянный открыт в текущем окне, а не в своём сплите — окно чужое, его не
-    -- закрываем; единственное окно :close не закроет (E444) — в обоих случаях просто
-    -- уходим на предыдущий буфер, а если его нет — в пустой
-    if file or #vim.api.nvim_tabpage_list_wins(0) == 1 then
-      if not pcall(vim.cmd, "buffer #") then
-        vim.cmd("enew")
-      end
-      if file and vim.api.nvim_get_current_buf() ~= buf then
-        if empty then
-          os.remove(path)
-          pcall(vim.api.nvim_buf_delete, buf, { force = true })
-        else
-          -- :bdelete, а не wipe: так # из этого окна по-прежнему ведёт в запрос
-          pcall(vim.cmd, "bdelete " .. buf)
-        end
-      end
-      return
+    -- запрос открыт в текущем окне, а не в своём сплите — окно чужое, его не закрываем,
+    -- а уходим на предыдущий буфер; если его нет — в пустой
+    if not pcall(vim.cmd, "buffer #") then
+      vim.cmd("enew")
     end
-    sqlwin.close_to(vim.b[buf].sqlquery_from)
+    if vim.api.nvim_get_current_buf() ~= buf then
+      if empty then
+        os.remove(path)
+        pcall(vim.api.nvim_buf_delete, buf, { force = true })
+      else
+        -- :bdelete, а не wipe: так # из этого окна по-прежнему ведёт в запрос
+        pcall(vim.cmd, "bdelete " .. buf)
+      end
+    end
   end, { buffer = buf, desc = "Закрыть буфер запроса" })
-end
-
----Временный буфер запроса для этой пары подключение/база: один на пару, а не по новому
----на каждый вызов — иначе за день их набирается десяток. Ищем по b:sqlctx, а не по
----имени: после :SqlConn имя может оказаться с суффиксом.
-local function query_buffer(conn, database, file)
-  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    local ctx = vim.b[buf].sqlctx
-    if
-      vim.api.nvim_buf_is_loaded(buf)
-      and vim.b[buf].sqlquery == "scratch"
-      and ctx
-      and ctx.conn == conn.name
-      and ctx.db == database
-    then
-      return buf
-    end
-  end
-  -- Незалистованный: в bufferline черновику делать нечего, а закрыв окно, его и не
-  -- ищут в списке буферов — возвращаются тем же <leader>dq, содержимое переживает.
-  local buf = vim.api.nvim_create_buf(false, true)
-  vim.bo[buf].buftype = "nofile" -- запрос никуда не сохраняется, sqlcmd получает его через временный файл
-  vim.bo[buf].bufhidden = "hide"
-  vim.bo[buf].swapfile = false
-  vim.b[buf].sqlquery = "scratch"
-  bind(buf, conn, database, file)
-  vim.bo[buf].filetype = "sql"
-  map_keys(buf)
-  return buf
 end
 
 ---Постоянный запрос открыт (BufReadPost) или сохранён (BufWritePost — строку
@@ -400,7 +327,7 @@ function M.attach_file(buf)
   -- строку могли сменить — пусть дополнение привяжется заново, уже к новой
   vim.b[buf].db = nil
   vim.b[buf].sqlcomplete_tried = nil
-  -- без строки подключения — как черновик без привязки: :SqlRun спросит подключение
+  -- без строки подключения — без привязки: :SqlRun спросит подключение
   vim.b[buf].sqlctx = M.parse_header(vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1]) or { file = "" }
 end
 
@@ -443,7 +370,7 @@ local function choose_db(conn, preferred, cb)
   end)
 end
 
----Куда идти: в черновике и в окне ответа — ровно то, к чему они привязаны, иначе как
+---Куда идти: в запросе и в окне ответа — ровно то, к чему они привязаны, иначе как
 ---у :SqlDeploy. С ! после подключения спрашивается и база: подключение в
 ---config.sqldbs одно на сервер, и выбрать его — ещё не значит выбрать базу (раньше
 ---в .env на каждую базу было своё подключение, и выбор подключения её и задавал).
@@ -465,25 +392,7 @@ local function pick(bang, cb)
   end)
 end
 
----Показать буфер запроса: в его окне, если он уже виден, иначе в вертикальном сплите
----(или в текущем окне, если делить нечего). show — как положить буфер в окно.
-local function present(buf, show)
-  local from = vim.api.nvim_get_current_win()
-  local shown = buf and vim.fn.bufwinid(buf) or -1
-  if shown ~= -1 then
-    vim.api.nvim_set_current_win(shown) -- уже открыт: второе окно на тот же буфер не нужно
-    return
-  end
-  local split = has_open_files()
-  if split then
-    vim.cmd("vsplit")
-  end
-  show()
-  -- куда вернуть курсор по q; без сплита возвращаться некуда, окно то же самое
-  vim.b.sqlquery_from = split and from or nil
-end
-
----Курсор — туда, где писать: в пустом черновике на первую строку после заголовка.
+---Курсор — туда, где писать: в пустом запросе на первую строку после заголовка.
 ---Без startinsert: в новый буфер часто приходят вставить запрос (p) или сразу уйти
 ---дальше, и insert тогда приходилось каждый раз гасить <Esc>.
 local function start_editing(buf, first_line)
@@ -493,20 +402,8 @@ local function start_editing(buf, first_line)
   end
 end
 
----:SqlQuery — открыть временный буфер запроса.
-function M.open(opts)
-  pick(opts.bang, function(conn, database, file)
-    local buf = query_buffer(conn, database, file)
-    present(buf, function()
-      vim.api.nvim_win_set_buf(0, buf)
-    end)
-    start_editing(buf, 1)
-    notify(("запрос к %s/%s"):format(conn.name, database))
-  end)
-end
-
 ---Открыть файл постоянного запроса — в текущем окне: это рабочий файл, как любой
----другой, а не справка рядом с процедурой, как временный черновик.
+---другой, а не справка рядом с процедурой, как окно ответа.
 local function open_path(path)
   -- закрытый (bdelete) запрос живёт дальше незалистованным со старым номером, и :edit
   -- вернул бы его — а bufferline сортирует по номеру, и вкладка встала бы левее
@@ -597,8 +494,7 @@ function M.switch()
     return pin(buf)
   end
   local ctx = vim.b[buf].sqlctx or {}
-  local file = ctx.file or ""
-  local list = sql.connections(file)
+  local list = sql.connections("")
   if #list == 0 then
     return notify("не найдено подключений DB_UI_* в .env проекта", vim.log.levels.ERROR)
   end
@@ -611,7 +507,7 @@ function M.switch()
       if not vim.api.nvim_buf_is_valid(buf) then
         return
       end
-      bind(buf, conn, db, file)
+      bind(buf, conn, db)
       notify(("запрос теперь к %s/%s"):format(conn.name, db))
     end)
   end)
@@ -1039,18 +935,11 @@ end
 
 function M.setup()
   M.prune()
-  -- Глобально: <leader>dq должен открывать черновик запроса откуда угодно, а не
-  -- только из уже открытого .sql — иначе до базы приходится идти через :DBUI.
+  -- Глобально: <leader>dt должен заводить запрос откуда угодно, а не только из уже
+  -- открытого .sql — иначе до базы приходится идти через :DBUI.
   local function map(mode, lhs, rhs, desc)
     vim.keymap.set(mode, lhs, rhs, { desc = desc })
   end
-  map("n", "<leader>dq", "<cmd>SqlQuery<cr>", "Буфер запроса к базе файла")
-  map(
-    "n",
-    "<leader>dQ",
-    "<cmd>SqlQuery!<cr>",
-    "Буфер запроса, выбрав подключение и базу"
-  )
   map("n", "<leader>dt", "<cmd>SqlQueryFile<cr>", "Новый постоянный запрос к базе файла")
   -- в буфере запроса перекрыт своим (map_keys) — там это смена его подключения
   map(
@@ -1079,7 +968,7 @@ function M.setup()
     ":<C-u>'<,'>SqlExport<cr>",
     "Выполнить выделенное, ответ — в файл (спросит путь)"
   )
-  -- как <leader>dD/<leader>dQ: заглавная — выбрать подключение и базу руками
+  -- как <leader>dD/<leader>dT: заглавная — выбрать подключение и базу руками
   map(
     "n",
     "<leader>dO",
@@ -1093,10 +982,6 @@ function M.setup()
     "Выгрузить выделенное, выбрав подключение и базу"
   )
 
-  vim.api.nvim_create_user_command("SqlQuery", M.open, {
-    bang = true,
-    desc = "Открыть временный буфер запроса к базе текущего файла (! — выбрать подключение и базу)",
-  })
   vim.api.nvim_create_user_command("SqlQueryFile", M.open_file, {
     bang = true,
     nargs = "?",

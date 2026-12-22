@@ -11,7 +11,7 @@ require("config.sqldbs")
 --   :SqlDeploy (<leader>dd), :SqlDeployFiles — выложить .sql файл(ы) в базу
 --   :SqlDef (K, gK), :SqlRows (<leader>dr), :SqlEnum (<leader>de) — объект в базе
 --   :SqlUsages (<leader>du) — где в базах используется имя; :SqlFile (gf) — файл объекта
---   :SqlQuery (<leader>dq), :SqlRun (<leader>dx) — разовый запрос рядом с процедурой
+--   :SqlRun (<leader>dx, <F5>) — выполнить буфер запроса или выделенное
 --   :SqlExport (<leader>do) — выполнить файл, ответ в файл (путь спросит, предложит <имя>.txt рядом)
 --   :SqlQueryFile (<leader>dt) — постоянный запрос; :SqlConn (<leader>ds) — сменить
 --                                подключение буфера запроса

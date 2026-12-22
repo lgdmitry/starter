@@ -106,13 +106,21 @@ function M.map_object_keys(buf)
   )
 end
 
+---Закрыть текущее окно и вернуться в from, если оно ещё живо.
+local function close_to(from)
+  vim.cmd("close")
+  if from and vim.api.nvim_win_is_valid(from) then
+    vim.api.nvim_set_current_win(from)
+  end
+end
+
 ---Клавиши окна ответа: q — закрыть и вернуться туда, откуда пришли; K — посмотреть
 ---объект под курсором, уже в подключении и базе этого окна (b:sqlctx), gf — его файл в
 ---том же репозитории, откуда пришёл ответ, gK — объект на другом сервере.
 local function keys(buf)
   M.map_object_keys(buf)
   vim.keymap.set("n", "q", function()
-    M.close_to((vim.b[buf].sqlwin or {}).from)
+    close_to((vim.b[buf].sqlwin or {}).from)
   end, { buffer = buf, desc = "Закрыть окно" })
   -- <leader>dO здесь — сохранить показанное в файл; глобально это выгрузка в пикере
   vim.keymap.set(
@@ -130,15 +138,6 @@ function M.leave_answer()
   local w = vim.b.sqlwin
   if w and w.from and vim.api.nvim_win_is_valid(w.from) then
     vim.api.nvim_set_current_win(w.from)
-  end
-end
-
----Закрыть текущее окно и вернуться в from, если оно ещё живо, — q и в окне ответа, и в
----черновике запроса.
-function M.close_to(from)
-  vim.cmd("close")
-  if from and vim.api.nvim_win_is_valid(from) then
-    vim.api.nvim_set_current_win(from)
   end
 end
 
