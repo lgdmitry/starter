@@ -67,12 +67,41 @@ vim.api.nvim_create_autocmd("BufNewFile", {
   end,
 })
 
+-- BufNewFile не зовут :saveas, :w имя из безымянного буфера и проводник Snacks (он создаёт
+-- файл в 0 байт, и тот открывается через BufReadPost), поэтому новый файл узнаём ещё и при
+-- записи. Смотрим на имя буфера, а не на ev.match: при «:w другой.sql» опции остались бы
+-- на исходном буфере, и старый файл в cp1251 перекодировался бы следующей записью.
+-- Пустой файл не метим при чтении: bomb сразу сделал бы буфер modified.
+local function mark_new_file(buf)
+  if not vim.bo[buf].modifiable then
+    return
+  end
+  local stat, err = vim.uv.fs_stat(vim.api.nvim_buf_get_name(buf))
+  -- не «нет файла», а, например, отвалившийся диск — ничего не меняем
+  if (stat and stat.size > 0) or (not stat and not (err or ""):find("^ENOENT")) then
+    return
+  end
+  -- у файла со смешанными концами строк \r остался в тексте, и dos дописал бы второй
+  if vim.bo[buf].fileformat == "unix" then
+    for l, line in ipairs(vim.api.nvim_buf_get_lines(buf, 0, -1, false)) do
+      local tail = line:match("\r+$")
+      if tail then
+        vim.api.nvim_buf_set_text(buf, l - 1, #line - #tail, l - 1, #line, {})
+      end
+    end
+  end
+  vim.bo[buf].fileencoding = "utf-8"
+  vim.bo[buf].bomb = true
+  vim.bo[buf].fileformat = "dos"
+end
+
 vim.api.nvim_create_autocmd("BufWritePre", {
   group = sql_mirror,
   pattern = "*.sql",
-  desc = "Обрезать хвостовые пробелы в изменённых строках",
+  desc = "Пометить новый файл (BOM + CRLF) и обрезать хвостовые пробелы в изменённых строках",
   callback = function(ev)
     if in_sql_mirror(ev.buf) then
+      mark_new_file(ev.buf)
       require("sqlkit.trim").buffer(ev.buf)
     end
   end,
