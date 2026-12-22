@@ -24,8 +24,8 @@
 -- snacks-пикере и explorer (действие заведено в lua/plugins/snacks.lua); с выбором
 -- подключения — :SqlDeployFiles! и <leader>dD там же.
 --
--- Объекты коммита: :SqlDeployCommit [коммит] — из коммита только _VIW, _TRG, _PRC,
--- в этом порядке; по правилам выкладки те же, что у <leader>dd. Клавиша <leader>dC —
+-- Объекты коммита: :SqlDeployCommit [коммит] — из коммита только _FNC (_FN) и _VIW,
+-- потом _TRG, потом _PRC; по правилам выкладки те же, что у <leader>dd. Клавиша <leader>dC —
 -- HEAD; с другим коммитом — :SqlDeployCommit <коммит>.
 
 local sql = require("mssql.conn")
@@ -405,12 +405,13 @@ function M.deploy_files(files, opts)
   end, sqls[1])
 end
 
----Порядок видов при выкладке коммита: представление раньше триггеров, триггеры раньше
----процедур — процедура, которая читает вью или вызывает триггерную логику, без них
----не создастся. Внутри процедур IP-шные (_IPGet, _IPIns, _IPUpd, _IPDel и т.д.) идут
----первыми: они — точка входа, которую вызывают остальные. Остальные виды (таблицы,
----alter и т.п.) в эту команду не входят.
-local KIND_ORDER = { VIW = 1, TRG = 2 }
+---Порядок видов при выкладке коммита: функции и представления, потом триггеры, потом
+---процедуры — процедура, которая читает вью или вызывает триггерную логику, без них не
+---создастся. Триггеры обязательно после представлений: DROP VIEW в файле представления
+---сносит его INSTEAD OF триггеры. Внутри процедур IP-шные (_IPGet, _IPIns, _IPUpd,
+---_IPDel и т.д.) идут первыми: они — точка входа, которую вызывают остальные. _FN —
+---старое написание _FNC. Остальные виды (таблицы, alter и т.п.) в эту команду не входят.
+local KIND_ORDER = { FNC = 1, FN = 1, VIW = 1, TRG = 2 }
 local RANK_IP_PRC = 3
 local RANK_PRC = 4
 
@@ -420,18 +421,95 @@ local RANK_PRC = 4
 ---@param name string
 ---@return integer?
 local function commit_rank(name)
-  local kind = name:upper():match("_(%u%u%u)%.SQL$")
+  local kind = name:upper():match("_(%u+)%.SQL$")
   if kind == "PRC" then
     return name:find("_IP%a") and RANK_IP_PRC or RANK_PRC
   end
   return KIND_ORDER[kind or ""]
 end
 
----Оставляет из путей коммита только _VIW/_TRG/_PRC и ставит их в порядок видов;
----внутри вида — порядок git. Регистр суффикса не важен: в репозитории есть и .SQL.
+---Имя объекта по пути файла: без папок и суффикса вида.
+local function object_name(path)
+  return (vim.fs.basename(path):gsub("_%a+%.[sS][qQ][lL]$", "")):lower()
+end
+
+---Слова и имена в коде файла (в нижнем регистре) — без комментариев и строк.
+---@return table<string, boolean>
+local function code_words(text)
+  -- require здесь: sqlkit — другой плагин, и порядок их загрузки нам не известен
+  local token = require("sqlkit.token")
+  local words = {}
+  for _, tok in ipairs(token.flatten(token.tokenize(sql.strip_bom(text), 4))) do
+    if tok.k == "word" then
+      words[tok.s:lower()] = true
+    elseif tok.k == "ident" then
+      words[tok.s:sub(2, -2):lower()] = true
+    end
+  end
+  return words
+end
+
+---Функции и представления одного коммита в порядке создания: файл, где упомянут другой
+---объект из них же, идёт после него. Без зависимостей и при цикле — порядок git.
+---@param group { name: string }[] в порядке git
+---@param read fun(name: string): string
+local function by_mentions(group, read)
+  if #group < 2 then
+    return group
+  end
+  for _, p in ipairs(group) do
+    p.object = object_name(p.name)
+  end
+  for _, p in ipairs(group) do
+    local words = code_words(read(p.name))
+    p.needs = vim.tbl_filter(function(q)
+      return q.object ~= p.object and words[q.object] == true
+    end, group)
+  end
+  local done, out = {}, {}
+  local function ready(p)
+    return vim.iter(p.needs):all(function(q)
+      return done[q]
+    end)
+  end
+  ---Ведут ли невыполненные зависимости from обратно в target.
+  local function reaches(from, target, seen)
+    for _, q in ipairs(from.needs) do
+      if not done[q] and not seen[q] then
+        seen[q] = true
+        if q == target or reaches(q, target, seen) then
+          return true
+        end
+      end
+    end
+    return false
+  end
+  local function first(fits)
+    for _, p in ipairs(group) do
+      if not done[p] and fits(p) then
+        return p
+      end
+    end
+  end
+  while #out < #group do
+    -- готовых нет — значит цикл: разрываем его на первом по порядку git из тех, что на нём
+    local next_one = first(ready) or first(function(p)
+      return reaches(p, p, {})
+    end)
+    done[next_one] = true
+    out[#out + 1] = next_one
+  end
+  return out
+end
+
+---Оставляет из путей коммита только _FNC/_FN/_VIW/_TRG/_PRC и ставит их в порядок
+---выкладки (см. KIND_ORDER); внутри вида — порядок git, у функций и представлений ещё и
+---по упоминаниям друг друга (by_mentions). Регистр суффикса не важен: в репозитории есть
+---и .SQL.
 ---@param names string[] пути файлов коммита
+---@param read (fun(name: string): string)? текст файла; без него упоминания не смотрим
 ---@return string[]
-function M.commit_objects(names)
+function M.commit_objects(names, read)
   local picked = {}
   for i, name in ipairs(names) do
     local rank = commit_rank(name)
@@ -445,6 +523,15 @@ function M.commit_objects(names)
     end
     return a.idx < b.idx
   end)
+  if read then
+    local group = vim.tbl_filter(function(p)
+      return p.rank == KIND_ORDER.VIW
+    end, picked)
+    -- ранг первой группы — наименьший, так что она занимает начало списка
+    for i, p in ipairs(by_mentions(group, read)) do
+      picked[i] = p
+    end
+  end
   return vim.tbl_map(function(p)
     return p.name
   end, picked)
@@ -471,7 +558,7 @@ local function modified_buffer(file)
   return buf ~= nil and vim.bo[buf].modified
 end
 
----:SqlDeployCommit [коммит] — выложить объекты коммита (_VIW, _TRG, _PRC) по правилам
+---:SqlDeployCommit [коммит] — выложить объекты коммита (_FNC, _VIW, _TRG, _PRC) по правилам
 ---<leader>dd. Файлы берутся с диска, поэтому выкладка идёт, только если они совпадают
 ---с коммитом: иначе в базу уехала бы незакоммиченная правка, которой в коммите нет.
 ---@param opts table аргументы команды: [1] — коммит (по умолчанию HEAD); ! — как у :SqlDeployFiles!
@@ -488,13 +575,42 @@ function M.deploy_commit(opts)
   end
   local root = top[1]
 
+  -- у слияния diff-tree не показывает ничего: без этой проверки ответом было бы «нет файлов»
+  local parents, perr = git(root, { "rev-list", "--parents", "-n", "1", commit, "--" })
+  if not parents then
+    return notify("коммит " .. commit .. ": " .. (perr or "?"), vim.log.levels.ERROR)
+  end
+  if #vim.split(parents[1] or "", " ") > 2 then
+    return notify(
+      "коммит "
+        .. commit
+        .. " — слияние: назовите коммит из него — :SqlDeployCommit <коммит>",
+      vim.log.levels.WARN
+    )
+  end
+
   local changed, cerr = git(root, { "diff-tree", "--no-commit-id", "--name-only", "-r", "--diff-filter=AMR", commit })
   if not changed then
     return notify("коммит " .. commit .. ": " .. (cerr or "?"), vim.log.levels.ERROR)
   end
-  local names = M.commit_objects(changed)
+  local names = M.commit_objects(changed, function(name)
+    return sql.read_file(root .. "/" .. name)
+  end)
+  local skipped = vim.tbl_filter(function(name)
+    return not commit_rank(name)
+  end, changed)
+  local rest = table.concat(skipped, "\n")
   if #names == 0 then
-    return notify("в коммите " .. commit .. " нет _VIW/_TRG/_PRC файлов", vim.log.levels.WARN)
+    return notify(
+      "в коммите "
+        .. commit
+        .. " нет _FNC/_VIW/_TRG/_PRC файлов"
+        .. (#skipped > 0 and (", не выкладываются:\n" .. rest) or ""),
+      vim.log.levels.WARN
+    )
+  end
+  if #skipped > 0 then
+    notify("из коммита " .. commit .. " не выкладываются:\n" .. rest, vim.log.levels.WARN)
   end
 
   local files, problems = {}, {}
@@ -538,7 +654,7 @@ function M.setup()
   end
   map("<leader>dd", "<cmd>SqlDeploy<cr>", "Выложить .sql через sqlcmd")
   map("<leader>dD", "<cmd>SqlDeploy!<cr>", "Выложить .sql, выбрав подключение")
-  map("<leader>dC", "<cmd>SqlDeployCommit<cr>", "Выложить _VIW/_TRG/_PRC файлы коммита (HEAD)")
+  map("<leader>dC", "<cmd>SqlDeployCommit<cr>", "Выложить _FNC/_VIW/_TRG/_PRC файлы коммита (HEAD)")
   -- <F5> — «запустить» одной клавишей во всех режимах, включая insert (через <leader>
   -- туда не дотянуться, см. mssql.query): в файле — выложить, а в буфере запроса его
   -- перекрывает буферный <F5> — выполнить запрос.
@@ -575,7 +691,7 @@ function M.setup()
   vim.api.nvim_create_user_command("SqlDeployCommit", M.deploy_commit, {
     nargs = "?",
     bang = true,
-    desc = "Выложить _VIW/_TRG/_PRC файлы коммита (по умолчанию HEAD) через sqlcmd; ! — выбрать подключение",
+    desc = "Выложить _FNC/_VIW/_TRG/_PRC файлы коммита (по умолчанию HEAD) через sqlcmd; ! — выбрать подключение",
   })
 end
 

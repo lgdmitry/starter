@@ -49,10 +49,15 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   deploys several at once. A deploy stops at the first failed step — a file,
   database or server — and lists what was not reached;
   `:SqlDeployCommit [коммит]` (default `HEAD`, `!` to
-  pick the connection) deploys the `_VIW`, `_TRG`, `_PRC` files of a commit in
-  that order, bound to `<leader>dC` (HEAD; another commit by the command
-  argument) (suffix case-insensitive; inside `_PRC` the IP procedures
-  `*_IP<letter>*` go first), the rest of the commit is skipped. It
+  pick the connection) deploys the object files of a commit,
+  bound to `<leader>dC` (HEAD; another commit by the command argument):
+  `_FNC` (or the old `_FN`) and `_VIW` first, then `_TRG` (after the views:
+  `DROP VIEW` takes its INSTEAD OF triggers with it), then `_PRC`. Suffixes are
+  case-insensitive; inside `_PRC` the IP procedures `*_IP<letter>*` go first;
+  among functions and views a file that mentions another one of the commit
+  (outside comments and strings) goes after it. The rest of the commit is
+  skipped with a warning naming the files; a merge commit is refused with a
+  hint to name a commit from it. It
   refuses to deploy anything if one of those files differs from the commit on
   disk or has an unsaved buffer, because the deploy reads the disk. A file going into `icsMaster` is deployed to every
   server of the repo that has that database (dgsql: datagroup *and* billing/
