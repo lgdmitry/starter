@@ -723,12 +723,7 @@ describe("выделение", function()
         end
         local runs, mode = visual(BUF, keys, lhs)
         eq("n", mode)
-        -- выгрузка секций ещё не понимает: у неё сверяется только текст
-        if lhs == "<leader>do" then
-          eq({ expected }, { runs[1][2] })
-        else
-          eq({ { dest or conn, expected } }, runs)
-        end
+        eq({ { dest or conn, expected } }, runs)
       end
       it("v внутри строки — только выделенное", function()
         check("5G0f/fsv$h", "dgsql_test/datagroup", { "select 1 as x" })
@@ -835,5 +830,194 @@ describe("выделение", function()
     eq({ LINE, "select 2 as b" }, runs[3])
     vim.cmd("silent! edit!")
     t.truthy(q)
+  end)
+end)
+
+describe("выгрузка по секциям", function()
+  local BUF = {
+    "-- sqlquery: dgsql_dev/datagroup",
+    "select 1",
+    "-- sqlquery: dgsql_test/datagroup",
+    "select 2",
+  }
+
+  ---Подменить транспорт. fail_at / cancel_at — номер запуска, который упадёт / будет отменён.
+  local function stub(fail_at, cancel_at)
+    local sql = require("mssql.conn")
+    sql.ensure = function()
+      return true
+    end
+    local runs, shown = {}, {}
+    sql.run = function(o, cb)
+      runs[#runs + 1] = { dest = o.conn.name .. "/" .. o.db, lines = o.lines, opts = o.opts }
+      if #runs == cancel_at then
+        return -- после :SqlCancel колбэк не зовётся
+      end
+      cb(#runs == fail_at and 1 or 0, "n\n" .. #runs .. "\n\n")
+    end
+    require("mssql.win").show = function(o)
+      shown[#shown + 1] = o
+    end
+    return runs, shown
+  end
+
+  local function out_path()
+    return vim.fs.normalize(vim.fn.tempname()) .. "/s.txt"
+  end
+
+  local function export(q, lines, opts)
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+    local out = out_path()
+    q.export(vim.tbl_extend("force", { range = 0, args = out, bang = false }, opts or {}))
+    return out
+  end
+
+  local function dests(runs)
+    return vim.tbl_map(function(r)
+      return r.dest
+    end, runs)
+  end
+
+  it(
+    "каждая — на своём подключении, ответы в одном файле под заголовками",
+    function()
+      local q = setup()
+      local runs = stub()
+      local out = export(q, BUF)
+      eq({ "dgsql_dev/datagroup", "dgsql_test/datagroup" }, dests(runs))
+      eq({ "SET NOCOUNT ON;", "select 1" }, runs[1].lines)
+      eq({ "SET NOCOUNT ON;", "select 2" }, runs[2].lines)
+      eq({ q.export_opts, q.export_opts }, { runs[1].opts, runs[2].opts })
+      eq({
+        "-- sqlquery: dgsql_dev/datagroup",
+        "n",
+        "1",
+        "",
+        "-- sqlquery: dgsql_test/datagroup",
+        "n",
+        "2",
+      }, read(out))
+      vim.cmd("silent! %bwipeout!")
+    end
+  )
+
+  it("текст до первого заголовка — туда, куда весь файл", function()
+    local q = setup()
+    local runs = stub()
+    export(q, { "\239\187\191select 0", "-- sqlquery: dgsql_test/datagroup", "select 2" })
+    eq({ "dgsql_dev/ics_ua97", "dgsql_test/datagroup" }, dests(runs))
+    eq({ "SET NOCOUNT ON;", "select 0" }, runs[1].lines)
+    vim.cmd("silent! %bwipeout!")
+  end)
+
+  it("одна секция из выделенных строк — только её ответ", function()
+    local q = setup()
+    local runs = stub()
+    local out = export(q, BUF, { range = 2, line1 = 4, line2 = 4 })
+    eq({ "dgsql_test/datagroup" }, dests(runs))
+    eq({ "n", "1" }, read(out))
+    vim.cmd("silent! %bwipeout!")
+  end)
+
+  it("неизвестное подключение — не выполняется ничего", function()
+    local q, log = setup()
+    local runs = stub()
+    local out = export(q, { "select 0", "-- sqlquery: dgsql_dev/datagroup", "select 1", "-- sqlquery: nope/x", "y" })
+    eq({}, runs)
+    eq(0, vim.fn.filereadable(out))
+    t.truthy(log.notes[#log.notes].msg:find("nope", 1, true), "сообщение")
+    vim.cmd("silent! edit!")
+  end)
+
+  it(
+    "ошибка секции — дальше не идём, файл не пишется, пришедшее в окне",
+    function()
+      local q = setup()
+      local runs, shown = stub(2)
+      local lines = vim.list_extend(vim.list_slice(BUF), { "-- sqlquery: crocus_dev/Crocus", "select 3" })
+      local out = export(q, lines)
+      eq(2, #runs)
+      eq(0, vim.fn.filereadable(out))
+      eq(1, #shown)
+      eq("-- sqlquery: dgsql_dev/datagroup\nn\n1\n\n-- sqlquery: dgsql_test/datagroup\nn\n2\n", shown[1].text)
+      vim.cmd("silent! edit!")
+    end
+  )
+
+  it("отмена — ничего не записано", function()
+    local q = setup()
+    local runs = stub(nil, 2)
+    local out = export(q, BUF)
+    eq(2, #runs)
+    eq(0, vim.fn.filereadable(out))
+    vim.cmd("silent! edit!")
+  end)
+
+  it("с ! заголовки не в счёт", function()
+    local q = setup()
+    local runs = stub()
+    answer({ "crocus_dev", "Crocus" })
+    local out = export(q, BUF, { bang = true })
+    eq({ "crocus_dev/Crocus" }, dests(runs))
+    eq(vim.list_extend({ "SET NOCOUNT ON;" }, BUF), runs[1].lines)
+    eq({ "n", "1" }, read(out))
+    vim.cmd("silent! %bwipeout!")
+  end)
+
+  describe("пачкой", function()
+    local function batch(q, files, opts)
+      local input = vim.ui.input
+      vim.ui.input = function(o, cb)
+        cb(o.default)
+      end
+      q.export_files(files, opts)
+      vim.ui.input = input
+    end
+    local function source(name, lines)
+      local path = F.ROOT .. "/ics_ua97/" .. name .. ".sql"
+      vim.fn.writefile(lines, path)
+      return path, F.ROOT .. "/ics_ua97/" .. name .. ".txt"
+    end
+
+    it("секции каждого файла — на своих подключениях", function()
+      local q = setup()
+      local runs = stub()
+      local path, out = source("sec", BUF)
+      local bare, bare_out = source("bare", { "select 0", "-- sqlquery: dgsql_test/datagroup", "select 2" })
+      batch(q, { path, bare })
+      eq({
+        "dgsql_dev/datagroup",
+        "dgsql_test/datagroup",
+        "dgsql_dev/ics_ua97",
+        "dgsql_test/datagroup",
+      }, dests(runs))
+      eq("-- sqlquery: dgsql_dev/datagroup", read(out)[1])
+      eq("-- sqlquery: dgsql_dev/ics_ua97", read(bare_out)[1])
+      os.remove(out)
+      os.remove(bare_out)
+    end)
+    it(
+      "неизвестное подключение — этот файл пропущен, остальные выгружены",
+      function()
+        local q, log = setup()
+        local runs = stub()
+        local bad, bad_out = source("bad", { "select 0", "-- sqlquery: nope/x", "y" })
+        local ok, ok_out = source("ok", { "select 1" })
+        batch(q, { bad, ok })
+        eq({ "dgsql_dev/ics_ua97" }, dests(runs))
+        eq(0, vim.fn.filereadable(bad_out))
+        eq("не выгрузилось 1 из 2: bad.sql", log.notes[#log.notes].msg)
+        os.remove(ok_out)
+      end
+    )
+    it("с pick заголовки не в счёт", function()
+      local q = setup()
+      local runs = stub()
+      local path, out = source("picked", BUF)
+      answer({ "crocus_dev", "Crocus" })
+      batch(q, { path }, { pick = true })
+      eq({ "crocus_dev/Crocus" }, dests(runs))
+      os.remove(out)
+    end)
   end)
 end)

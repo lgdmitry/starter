@@ -13,6 +13,8 @@
 --
 -- Подключение можно назвать явно: :SqlDeploy! или :SqlDeploy <подключение> [база].
 -- В постоянном запросе (mssql.query) подключение и база — его собственные (b:sqlctx).
+-- Файл с секциями (`-- sqlquery:` ниже первой строки, см. mssql.query) без выбранного
+-- подключения не выкладывается.
 --
 -- В sql-буферах: <leader>dd (и <F5>, в том числе из insert) — выложить,
 -- <leader>dD — выложить, выбрав подключение,
@@ -29,6 +31,7 @@
 local sql = require("mssql.conn")
 local target = require("mssql.target")
 local sqlwin = require("mssql.win")
+local query = require("mssql.query")
 
 local M = {}
 
@@ -220,20 +223,49 @@ local function runner(by_rules)
   end
 end
 
----Записывает файл, если он открыт в изменённом буфере: sqlcmd читает диск, и без
----этого выложилась бы прошлая версия — молча и незаметно. Буфер ищем перебором, а не
----через bufnr(): тот матчит имя как шаблон и на коротком пути найдёт не тот буфер.
----@return string? errmsg
-local function save_if_modified(file)
+---Почему файл с секциями `-- sqlquery:` не выкладывается без выбранного подключения:
+---выкладка секций не выполняет и увела бы весь текст на одно, в том числе то, что
+---написано под другим.
+---@param line integer строка заголовка
+local function sections_refusal(line)
+  return ("заголовок секции в строке %d: секции выполняет :SqlRun, каждую на своём подключении; "):format(
+    line
+  ) .. "выложить всё в одно место — :SqlDeploy! или :SqlDeploy <подключение>"
+end
+
+---Загруженный буфер этого файла. Ищем перебором, а не через bufnr(): тот матчит имя
+---как шаблон и на коротком пути найдёт не тот буфер.
+---@return integer?
+local function loaded_buffer(file)
   local want = vim.fs.normalize(file):lower()
   for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.bo[buf].modified and vim.fs.normalize(vim.api.nvim_buf_get_name(buf)):lower() == want then
-      local ok, err = pcall(vim.api.nvim_buf_call, buf, function()
-        vim.cmd.write()
-      end)
-      if not ok then
-        return "не сохранился буфер: " .. tostring(err)
-      end
+    if vim.api.nvim_buf_is_loaded(buf) and vim.fs.normalize(vim.api.nvim_buf_get_name(buf)):lower() == want then
+      return buf
+    end
+  end
+end
+
+---Строки файла для поиска секций: из буфера, если он открыт (несохранённые правки тоже
+---уедут — выкладка их сохраняет), иначе с диска.
+local function current_lines(file)
+  local buf = loaded_buffer(file)
+  if buf then
+    return vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  end
+  return vim.split(sql.read_file(file), "\n", { plain = true })
+end
+
+---Записывает файл, если он открыт в изменённом буфере: sqlcmd читает диск, и без
+---этого выложилась бы прошлая версия — молча и незаметно.
+---@return string? errmsg
+local function save_if_modified(file)
+  local buf = loaded_buffer(file)
+  if buf and vim.bo[buf].modified then
+    local ok, err = pcall(vim.api.nvim_buf_call, buf, function()
+      vim.cmd.write()
+    end)
+    if not ok then
+      return "не сохранился буфер: " .. tostring(err)
     end
   end
 end
@@ -249,6 +281,13 @@ function M.deploy(opts)
   -- ни уехать в sqlcmd, ни даже записаться
   if file:lower():sub(-4) ~= ".sql" then
     return notify("не .sql, не выкладывается: " .. vim.fn.fnamemodify(file, ":t"), vim.log.levels.WARN)
+  end
+  -- с ! или с названным подключением человек сам выбрал, куда
+  if not (opts.bang or opts.fargs[1]) then
+    local line = query.section_below(vim.api.nvim_buf_get_lines(0, 0, -1, false))
+    if line then
+      return notify(vim.fn.fnamemodify(file, ":t") .. ": " .. sections_refusal(line), vim.log.levels.ERROR)
+    end
   end
   local err = save_if_modified(file)
   if err then
@@ -303,8 +342,11 @@ function M.deploy_files(files, opts)
     if vim.fn.isdirectory(file) == 1 or name:lower():sub(-4) ~= ".sql" then
       skipped[#skipped + 1] = name
     else
-      local err = save_if_modified(file)
-      if err then
+      local line = not opts.pick and query.section_below(current_lines(file))
+      local err = not line and save_if_modified(file)
+      if line then
+        bad[#bad + 1] = name .. ": " .. sections_refusal(line)
+      elseif err then
         bad[#bad + 1] = name .. ": " .. err
       else
         sqls[#sqls + 1] = file
@@ -425,13 +467,8 @@ end
 ---Буфер с файлом изменён и не сохранён: сохранять его при выкладке коммита нельзя —
 ---выложилось бы не то, что записано в коммите.
 local function modified_buffer(file)
-  local want = vim.fs.normalize(file):lower()
-  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.bo[buf].modified and vim.fs.normalize(vim.api.nvim_buf_get_name(buf)):lower() == want then
-      return true
-    end
-  end
-  return false
+  local buf = loaded_buffer(file)
+  return buf ~= nil and vim.bo[buf].modified
 end
 
 ---:SqlDeployCommit [коммит] — выложить объекты коммита (_VIW, _TRG, _PRC) по правилам

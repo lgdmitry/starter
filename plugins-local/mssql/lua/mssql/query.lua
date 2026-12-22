@@ -40,7 +40,8 @@
 -- (ценой записи макросов: в запросе она нужна реже, чем закрыть его тем же движением,
 -- что и ответ). С ! (:SqlQueryFile!, :SqlRun!) спрашиваются подключение и база.
 -- Строка `-- sqlquery: conn/db` ниже первой начинает секцию со своим подключением —
--- :SqlRun выполняет секции каждую там, а ответы показывает одним окном (M.sections).
+-- :SqlRun и :SqlExport выполняют секции каждую там, а ответы показывают одним окном и
+-- пишут в один файл (M.sections); :SqlDeploy такой файл не выкладывает.
 
 local sql = require("mssql.conn")
 local target = require("mssql.target")
@@ -582,30 +583,66 @@ function M.sections(all, line1, line2, text)
   end, list)
 end
 
----Выполнить секции по очереди, каждую на своём подключении, и показать ответы одним
----окном — под заголовками секций, чтобы было видно, какой ответ откуда. По очереди, а
----не разом: крутилка одна, и <leader>dc обрывает цепочку целиком (после отмены
----колбэк sql.run не зовётся, и следующая секция не стартует).
----default — подключение и база для секции без заголовка.
-local function run_sections(sections, default)
-  local file = (vim.b.sqlctx or {}).file or vim.api.nvim_buf_get_name(0)
+---Есть ли среди секций заголовок ниже первой строки (тогда цели у них свои) и есть ли
+---текст без заголовка — ему цель ещё надо выбрать.
+---@return boolean split
+---@return boolean bare
+local function split_state(sections)
+  local split, bare = false, false
+  for _, s in ipairs(sections) do
+    split = split or s.line > 1
+    bare = bare or not s.ctx
+  end
+  return split, bare
+end
+
+---Номер первой строки-заголовка ниже первой; nil — файл целиком идёт в одно место.
+---Для mssql.deploy: секции он не выполняет и такой файл не выкладывает.
+---@return integer?
+function M.section_below(lines)
+  for i = 2, #lines do
+    if header_at(lines, i) then
+      return i
+    end
+  end
+end
+
+---Проставить секциям s.conn и s.db; default — для секции без заголовка.
+---Подключения проверяем все сразу: выполнить половину и споткнуться на опечатке во
+---втором заголовке хуже, чем не начинать.
+---@return boolean ok
+local function resolve_sections(sections, file, default)
   local list = sql.connections(file)
-  -- подключения проверяем все сразу: выполнить половину и споткнуться на опечатке
-  -- во втором заголовке хуже, чем не начинать
   for _, s in ipairs(sections) do
     if s.ctx then
       s.conn, s.db = sql.by_name(list, s.ctx.conn), s.ctx.db
       if not s.conn then
-        return notify(
-          ("нет подключения %s (строка %d)"):format(s.ctx.conn, s.line),
-          vim.log.levels.ERROR
-        )
+        notify(("нет подключения %s (строка %d)"):format(s.ctx.conn, s.line), vim.log.levels.ERROR)
+        return false
       end
     else
       s.conn, s.db = default.conn, default.db
     end
   end
+  return true
+end
+
+---Ответы секций одним текстом — каждый под своим заголовком, чтобы было видно, откуда.
+---@param parts { conn: table, db: string, text: string }[]
+local function join_answers(parts)
   local out = {}
+  for _, p in ipairs(parts) do
+    out[#out + 1] = M.header({ conn = p.conn.name, db = p.db })
+    out[#out + 1] = (p.text:gsub("%s+$", "")) .. "\n"
+  end
+  return table.concat(out, "\n")
+end
+
+---Выполнить секции по очереди, каждую на своём подключении, и показать ответы одним
+---окном. По очереди, а не разом: крутилка одна, и <leader>dc обрывает цепочку целиком
+---(после отмены колбэк sql.run не зовётся, и следующая секция не стартует).
+local function run_sections(sections, file)
+  local answers = {}
   local function step(i)
     local s = sections[i]
     if not s then
@@ -613,7 +650,7 @@ local function run_sections(sections, default)
       return sqlwin.show({
         kind = "query",
         title = ("запрос @ %d секций"):format(#sections),
-        text = table.concat(out, "\n"),
+        text = join_answers(answers),
         ctx = { file = file, conn = first.conn.name, db = first.db },
         filetype = "",
         bottom = true,
@@ -635,12 +672,16 @@ local function run_sections(sections, default)
       if code ~= 0 then
         notify(("sqlcmd вернул %d (%s/%s)"):format(code, s.conn.name, s.db), vim.log.levels.ERROR)
       end
-      out[#out + 1] = M.header({ conn = s.conn.name, db = s.db })
-      out[#out + 1] = (text:gsub("%s+$", "")) .. "\n"
+      answers[#answers + 1] = { conn = s.conn, db = s.db, text = text }
       step(i + 1)
     end)
   end
   step(1)
+end
+
+---Файл, по которому ищут подключения секций: у окна и запроса — из b:sqlctx.
+local function source_file()
+  return (vim.b.sqlctx or {}).file or vim.api.nvim_buf_get_name(0)
 end
 
 ---:SqlRun — выполнить буфер целиком или строки диапазона; клавиши visual зовут её с
@@ -658,19 +699,21 @@ function M.run(opts)
   end
 
   local sections = M.sections(all, line1, line2, text)
-  local split, bare = false, false
-  for _, s in ipairs(sections) do
-    split = split or s.line > 1
-    bare = bare or not s.ctx
-  end
+  local split, bare = split_state(sections)
   if split and not opts.bang then
+    local file = source_file()
+    local function go(default)
+      if resolve_sections(sections, file, default) then
+        run_sections(sections, file)
+      end
+    end
     if not bare then
-      return run_sections(sections)
+      return go()
     end
     -- текст до первого заголовка (в файле без заголовка в первой строке) — туда же,
     -- куда пошёл бы весь файл
     return pick(false, function(conn, database)
-      run_sections(sections, { conn = conn, db = database })
+      go({ conn = conn, db = database })
     end)
   end
 
@@ -736,42 +779,63 @@ local function export_lines(lines)
   return vim.list_extend({ "SET NOCOUNT ON;" }, lines)
 end
 
----Выполнить и записать ответ в path. Ошибка sqlcmd — файл не трогаем, ответ в окне.
+---Выполнить части по очереди и записать ответы в path одним файлом: часть — секция со
+---своим подключением или весь текст целиком. Одна часть — в файле только её ответ,
+---несколько — каждый под строкой заголовка, как в окне :SqlRun. Ошибка sqlcmd в любой —
+---дальше не идём и файл не трогаем, всё пришедшее — в окне: половина ответов в файле
+---выглядела бы как полная выгрузка. Отмена обрывает цепочку: колбэк не зовётся.
 ---done(true) — файл записан.
-local function export_to(lines, path, conn, database, file, done)
-  sql.run({
-    conn = conn,
-    db = database,
-    lines = lines,
-    opts = M.export_opts,
-    progress = ("выгрузка с %s/%s… (<leader>dc — отменить)"):format(conn.name, database),
-    title = "SqlExport",
-  }, function(code, text)
-    if code ~= 0 then
+---@param parts { conn: table, db: string, lines: string[] }[]
+local function export_to(parts, path, file, done)
+  local answers = {}
+  local function output()
+    return #parts == 1 and answers[1].text or join_answers(answers)
+  end
+  local function step(i)
+    local part = parts[i]
+    if not part then
+      local last = parts[#parts]
+      vim.fn.mkdir(vim.fs.dirname(path), "p")
+      vim.fn.writefile(M.export_text(output()), path)
       notify(
-        ("sqlcmd вернул %d (%s/%s), %s не записан"):format(
-          code,
-          conn.name,
-          database,
-          vim.fn.fnamemodify(path, ":t")
-        ),
-        vim.log.levels.ERROR
+        ("%s → %s"):format(#parts == 1 and (last.conn.name .. "/" .. last.db) or (#parts .. " секций"), path)
       )
-      sqlwin.show({
-        kind = "query",
-        title = ("выгрузка @ %s/%s"):format(conn.name, database),
-        text = text,
-        ctx = { file = file, conn = conn.name, db = database },
-        filetype = "",
-        bottom = true,
-      })
-      return done(false)
+      return done(true)
     end
-    vim.fn.mkdir(vim.fs.dirname(path), "p")
-    vim.fn.writefile(M.export_text(text), path)
-    notify(("%s/%s → %s"):format(conn.name, database, path))
-    done(true)
-  end)
+    local conn, database = part.conn, part.db
+    sql.run({
+      conn = conn,
+      db = database,
+      lines = export_lines(part.lines),
+      opts = M.export_opts,
+      progress = ("выгрузка с %s/%s… (<leader>dc — отменить)"):format(conn.name, database),
+      title = "SqlExport",
+    }, function(code, text)
+      answers[#answers + 1] = { conn = conn, db = database, text = text }
+      if code ~= 0 then
+        notify(
+          ("sqlcmd вернул %d (%s/%s), %s не записан"):format(
+            code,
+            conn.name,
+            database,
+            vim.fn.fnamemodify(path, ":t")
+          ),
+          vim.log.levels.ERROR
+        )
+        sqlwin.show({
+          kind = "query",
+          title = ("выгрузка @ %s/%s"):format(conn.name, database),
+          text = output(),
+          ctx = { file = file, conn = conn.name, db = database },
+          filetype = "",
+          bottom = true,
+        })
+        return done(false)
+      end
+      step(i + 1)
+    end)
+  end
+  step(1)
 end
 
 ---Показать файл выгрузки: уже открытый — перечитать (иначе в буфере остаётся прошлый
@@ -822,27 +886,45 @@ local function ask_path(default, base, cb)
 end
 
 ---:SqlExport [путь] — выполнить буфер (или диапазон) и записать ответ в файл, а не в
----окно, и открыть его рядом. Подключение — как у :SqlRun. Без пути он спрашивается, как
----«Save As»: предложен <имя>.txt рядом, Esc — отмена. Подтверждения перезаписи нет
----сознательно: повторная выгрузка в тот же файл — обычный сценарий, а не случайность.
----Явный путь не спрашивается — команда остаётся пригодной для скриптов.
+---окно, и открыть его рядом. Подключение и секции — как у :SqlRun. Без пути он
+---спрашивается, как «Save As»: предложен <имя>.txt рядом, Esc — отмена. Подтверждения
+---перезаписи нет сознательно: повторная выгрузка в тот же файл — обычный сценарий, а не
+---случайность. Явный путь не спрашивается — команда остаётся пригодной для скриптов.
 function M.export(opts)
   if not sql.ensure("SqlExport") then
     return
   end
-  local _, line1, line2, text = command_range(opts)
+  local all, line1, line2, text = command_range(opts)
   local lines = vim.list_slice(text, line1, line2)
   if vim.trim(table.concat(lines, "\n")) == "" then
     return notify("нечего выполнять", vim.log.levels.WARN)
   end
-  lines = export_lines(lines)
+  local sections = M.sections(all, line1, line2, text)
+  local split, bare = split_state(sections)
   local function run(path)
-    pick(opts.bang, function(conn, database, file)
-      export_to(lines, path, conn, database, file, function(ok)
+    local function write(parts, file)
+      export_to(parts, path, file, function(ok)
         if ok then
           show_export(path)
         end
       end)
+    end
+    if split and not opts.bang then
+      local file = source_file()
+      local function go(default)
+        if resolve_sections(sections, file, default) then
+          write(sections, file)
+        end
+      end
+      if not bare then
+        return go()
+      end
+      return pick(false, function(conn, database)
+        go({ conn = conn, db = database })
+      end)
+    end
+    pick(opts.bang, function(conn, database, file)
+      write({ { conn = conn, db = database, lines = lines } }, file)
     end)
   end
   local arg = vim.trim(opts.args or "")
@@ -930,17 +1012,37 @@ function M.export_files(files, opts)
       if not path then
         return step(i + 1, chosen)
       end
-      lines = export_lines(lines)
-      local function run(conn, database)
-        export_to(lines, path, conn, database, src, function(ok)
+      local function fail()
+        failed[#failed + 1] = vim.fn.fnamemodify(src, ":t")
+        step(i + 1, chosen)
+      end
+      local function write(parts)
+        export_to(parts, path, src, function(ok)
           if not ok then
-            failed[#failed + 1] = vim.fn.fnamemodify(src, ":t")
+            return fail()
           end
           step(i + 1, chosen)
         end)
       end
+      local function run(conn, database)
+        write({ { conn = conn, db = database, lines = lines } })
+      end
       if chosen then
         return run(chosen.conn, chosen.db)
+      end
+      -- секции — только когда подключение идёт по правилам: выбранное руками (pick),
+      -- как у :SqlRun!, заголовков не слушает
+      local sections = M.sections(lines, 1, #lines)
+      local split, bare = split_state(sections)
+      split = split and not opts.pick
+      local function go(default)
+        if not resolve_sections(sections, src, default) then
+          return fail()
+        end
+        write(sections)
+      end
+      if split and not bare then
+        return go()
       end
       target.pick({
         file = src,
@@ -949,6 +1051,9 @@ function M.export_files(files, opts)
         title = "SqlExport",
         url_fallback = true,
       }, function(conn, dbs)
+        if split then
+          return go({ conn = conn, db = dbs[1] })
+        end
         if not opts.pick then
           return run(conn, dbs[1])
         end

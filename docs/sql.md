@@ -106,9 +106,14 @@ knows nothing about dadbod, `sqlcmd` or connections, and has its own specs in
   answers in one window, each under its section's header. Sections run one
   after another (`<leader>dc` stops the rest); a selection starting mid-section
   takes the header above it; an unknown connection in any header runs nothing;
-  `!` ignores the headers and sends everything to the picked connection. Only
-  `:SqlRun` reads them — deploy, `K`, completion and the status line still go
-  by the first line.
+  `!` ignores the headers and sends everything to the picked connection.
+  `:SqlExport` and the batch export from a picker run sections the same way
+  and write one file — a single section's answer as is, several under their
+  header lines; an error or `<leader>dc` writes nothing. `:SqlDeploy` does not
+  run sections: a file with a header below the first line is refused unless
+  the connection is picked (`!`) or named, and in `:SqlDeployFiles` /
+  `:SqlDeployCommit` it stops the whole batch (unless picked). `K`, completion
+  and the status line still go by the first line.
 - `plugins-local/sqlkit/lua/sqlkit/format.lua` — `:SqlFormat` (`<leader>df`, operator in normal
   mode, selection in visual; sql buffers only): format T-SQL by the dgsql/esql
   standard (skill `mssql-repo-skills:sql-standards`, `tsql-style.md`). Only the

@@ -316,3 +316,91 @@ describe("остановка на ошибке", function()
     t.truthy(last.msg:find("^прервано"), last.msg)
   end)
 end)
+
+describe("секции", function()
+  local LINES = { "-- sqlquery: dgsql_dev/datagroup", "select 1", "-- sqlquery: dgsql_test/datagroup", "select 2" }
+
+  local function source(name, lines)
+    local path = fx.ROOT .. "/ics_ua97/" .. name
+    vim.fn.writefile({ "select 0" }, path)
+    return path, lines or LINES
+  end
+
+  it(
+    "заголовок ниже первой строки — не выкладывается и не сохраняется",
+    function()
+      local path = source("sec_PRC.sql")
+      local log, buf = deploy_buffer(path, LINES)
+      eq({}, log.steps)
+      eq(true, vim.bo[buf].modified)
+      eq({ "select 0" }, vim.fn.readfile(path))
+      local msg = log.notes[#log.notes].msg
+      t.truthy(msg:find(":SqlRun", 1, true) and msg:find("sec_PRC.sql", 1, true), msg)
+      vim.cmd("silent edit!")
+    end
+  )
+  it("с ! и с названным подключением выкладывается", function()
+    local path = source("sec_PRC.sql")
+    local log = deploy_buffer(path, LINES, { fargs = {}, bang = true })
+    eq(1, #log.steps)
+    log = deploy_buffer(path, LINES, { fargs = { "dgsql_dev", "datagroup" } })
+    eq({ "dgsql_dev/datagroup" }, log.steps)
+  end)
+  it("один заголовок первой строкой — как раньше", function()
+    local path = source("one_PRC.sql")
+    local log = deploy_buffer(path, { LINES[1], "select 1" })
+    eq({ "dgsql_dev/datagroup" }, log.steps)
+  end)
+
+  ---deploy_files по двум файлам, второй — с секциями; pick — выбрать подключение.
+  local function batch(pick, modified)
+    vim.cmd("silent! %bwipeout!")
+    local path = fx.ROOT .. "/ics_ua97/sec_PRC.sql"
+    vim.fn.writefile(modified and { "select 0" } or LINES, path)
+    local buf
+    if modified then
+      vim.cmd("silent edit! " .. vim.fn.fnameescape(path))
+      buf = vim.api.nvim_get_current_buf()
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, LINES)
+      vim.cmd("enew")
+    end
+    local sql = t.fresh()
+    local log = t.stub_sql(sql, fx.SERVERS, fx.CONNS)
+    log.steps = {}
+    sql.ensure = function()
+      return true
+    end
+    sql.select = function(list, _, cb)
+      cb(sql.by_name(list, "dgsql_dev"))
+    end
+    sql.sqlcmd = function(conn, db, args, on_done)
+      log.steps[#log.steps + 1] = conn.name .. "/" .. db .. " " .. vim.fs.basename(args[#args])
+      on_done(0, "", false)
+      return {}
+    end
+    require("mssql.deploy").deploy_files({ fx.ROOT .. "/ics_ua97/a_PRC.sql", path }, { pick = pick })
+    vim.wait(100, function()
+      return false
+    end)
+    return log, buf
+  end
+
+  it("в пачке такой файл не даёт выложить всю пачку", function()
+    local log = batch(false)
+    eq({}, log.steps)
+    local msg = log.notes[#log.notes].msg
+    t.truthy(msg:find("^ничего не выложено:\nsec_PRC.sql: ") and msg:find(":SqlRun", 1, true), msg)
+  end)
+  it(
+    "несохранённый заголовок тоже виден, а буфер не сохраняется",
+    function()
+      local log, buf = batch(false, true)
+      eq({}, log.steps)
+      eq(true, vim.bo[buf].modified)
+    end
+  )
+  it("с выбором подключения пачка выкладывается", function()
+    local log = batch(true)
+    eq(2, #log.steps)
+  end)
+end)
