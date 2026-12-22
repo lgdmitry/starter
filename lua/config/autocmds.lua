@@ -37,8 +37,9 @@ vim.api.nvim_create_autocmd("VimEnter", {
 -- Раньше это задавал .editorconfig внутри dgsql, но Neovim ругался на charset, которого нет
 -- в спецификации editorconfig. Из тех настроек здесь остались только те, которых нет в
 -- дефолтах: CRLF для новых файлов даёт виндовый fileformats=dos,unix, финальный перевод
--- строки — fixeol, а BOM и обрезку хвостовых пробелов задаём сами. Только *.sql: разметка
--- и json в .claude/ — utf-8 без BOM, и хвостовые пробелы в markdown значимы (перенос строки).
+-- строки — fixeol, а BOM и обрезку хвостовых пробелов (только в изменённых строках, см.
+-- sqlkit.trim) задаём сами. Только *.sql: разметка и json в .claude/ — utf-8 без BOM, и
+-- хвостовые пробелы в markdown значимы (перенос строки).
 local sql_mirrors = { "/repo/dgsql/", "/repo/esql/" }
 
 local function in_sql_mirror(buf)
@@ -69,13 +70,10 @@ vim.api.nvim_create_autocmd("BufNewFile", {
 vim.api.nvim_create_autocmd("BufWritePre", {
   group = sql_mirror,
   pattern = "*.sql",
-  desc = "Обрезать хвостовые пробелы (было trim_trailing_whitespace в .editorconfig)",
+  desc = "Обрезать хвостовые пробелы в изменённых строках",
   callback = function(ev)
-    if not in_sql_mirror(ev.buf) then
-      return
+    if in_sql_mirror(ev.buf) then
+      require("sqlkit.trim").buffer(ev.buf)
     end
-    local view = vim.fn.winsaveview()
-    vim.cmd([[silent! keeppatterns %s/\s\+$//e]])
-    vim.fn.winrestview(view)
   end,
 })

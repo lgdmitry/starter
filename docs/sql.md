@@ -7,10 +7,10 @@ modules `mssql.*`, specs in `plugins-local/mssql/tests/`; how to run them:
 loaded from `lua/plugins/dadbod.lua`): it describes this machine, not the plugin.
 `docs/sql-refactor.md` records why the layer is split this way.
 
-The pure part — tokenizer, formatter, linter, indent — is the local plugin
-`plugins-local/sqlkit` (spec `lua/plugins/sqlkit.lua`, modules `sqlkit.*`). It
-knows nothing about dadbod, `sqlcmd` or connections, and has its own specs in
-`plugins-local/sqlkit/tests/` (`run.lua` there).
+The pure part — tokenizer, formatter, linter, indent, trim on save — is the
+local plugin `plugins-local/sqlkit` (spec `lua/plugins/sqlkit.lua`, modules
+`sqlkit.*`). It knows nothing about dadbod, `sqlcmd` or connections, and has
+its own specs in `plugins-local/sqlkit/tests/` (`run.lua` there).
 
 ## Modules
 
@@ -173,6 +173,13 @@ knows nothing about dadbod, `sqlcmd` or connections, and has its own specs in
   умолчанию репозиторий скиллов на `X:`), интерпретатор — `vim.g.sqlkit_python`; нет скрипта
   или python — молча ничего. Новое правило в `lint_sql.py` само не дублируется только если
   его якорь не в `COVERED`; если закрыли правило у себя — добавить якорь туда.
+- `plugins-local/sqlkit/lua/sqlkit/trim.lua` — trailing spaces and tabs on save
+  of `.sql` in the dgsql/esql mirrors (`BufWritePre` in
+  `lua/config/autocmds.lua`). Only in lines changed against the file on disk (a
+  new file: all of them), and never in a line that ends inside a string literal
+  — trimming the whole file rewrote thousands of legacy lines and changed
+  literal values. The disk, not git: it is synchronous and does not depend on
+  gitsigns, whose data can lag behind at write time.
 - `plugins-local/sqlkit/lua/sqlkit/indent.lua` — `indentexpr` for sql buffers, set from
   `plugins-local/sqlkit/indent/sql.lua` (plugin dir is ahead of `$VIMRUNTIME` in rtp, and
   `LazyVim.set_default` doesn't override an option set outside `$VIMRUNTIME`).
