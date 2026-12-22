@@ -612,7 +612,8 @@ function M.deploy_commit(opts)
     )
   end
 
-  local changed, cerr = git(root, { "diff-tree", "--no-commit-id", "--name-only", "-r", "--diff-filter=AMR", commit })
+  local changed, cerr =
+    git(root, { "diff-tree", "--root", "--no-commit-id", "--name-only", "-r", "--diff-filter=AMR", commit })
   if not changed then
     return notify("коммит " .. commit .. ": " .. (cerr or "?"), vim.log.levels.ERROR)
   end
