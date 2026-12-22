@@ -98,8 +98,7 @@ or variable, which only shows up when the server rejects it.
   Herdr's own graphite / paper palettes through base16-nvim, picked by
   `background` and redrawn when it changes, so nvim matches the Herdr window.
   The palettes are copied by hand (Herdr keeps its presets inside the binary):
-  re-take them if Herdr's theme changes. graphite-nvim has no `config` any
-  more: it used to set graphite-purple whenever it loaded.
+  re-take them if Herdr's theme changes.
 - `lua/plugins/herdr-nvim.lua` — in the nvim herdr-nvim starts (env
   `HERDR_WORKSPACE_ID`) the Snacks dashboard is off: it starts with no file and
   files are opened from herdr-nvim's tree. `session.lua` does not restore there
