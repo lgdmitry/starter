@@ -16,4 +16,5 @@ LazyVim and its plugins, not from this repository — see `CLAUDE.md`
 | Known bugs and the plan of fixes | [`docs/fix-plan.md`](docs/fix-plan.md) |
 | Keyboard layout switching | [`docs/keyboard.md`](docs/keyboard.md) |
 
-Tests for the SQL layer: `tests/sql/` (run command in `CLAUDE.md`).
+Tests for the SQL layer: `plugins-local/mssql/tests/` and
+`plugins-local/sqlkit/tests/` (run commands in `CLAUDE.md`).

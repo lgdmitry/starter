@@ -207,21 +207,24 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   column alignment, doubled spaces) is not reported — it was more noise than
   help; a missing space (`@a=1`) still is. The tokenizer and word lists are shared with the formatter in
   `plugins-local/sqlkit/lua/sqlkit/token.lua`.
-- `plugins-local/sqlkit/lua/sqlkit/std.lua` — `:SqlLintStd`: внешний `tools/lint_sql.py` скилла
-  `mssql-repo-skills:sql-standards` как дополнение к `sqlkit.lint`, а не замена: он читает
-  файл с диска и git (не буфер), печатает только `файл:строка: якорь текст`, зато у него ~85
-  правил, в том числе файловые (BOM/CRLF, GRANT, OptionsDB, шапка Desc, `_TAB`/`_FK`/Alter).
-  Запускается асинхронно по `BufWritePost` (изменённые строки vs HEAD, новый файл — весь);
-  `:SqlLintStd!` — весь файл. Что скрипт на месте, проверяется тоже асинхронно (`fs_stat`):
-  без сети проверка висит, поэтому идёт не больше одной, а сохранения за это время ждут её
-  ответа (на буфер — последнее). Диагностика — отдельный namespace, source `lint_sql`. Находки с
-  якорями, которые уже есть у `sqlkit.lint` или чинятся `:SqlFormat` (`std.COVERED`; гигиена
-  там `H1-H4` = наши `A2`/`A6`/`B1`), отбрасываются — иначе строка подчёркнута дважды. Если
-  буфер правили, пока скрипт работал, результат выбрасывается (номера строк уже врут); код
-  выхода 2 прежнюю диагностику не трогает. Путь к скрипту — `vim.g.sqlkit_lint_sql` (по
-  умолчанию репозиторий скиллов на `X:`), интерпретатор — `vim.g.sqlkit_python`; нет скрипта
-  или python — молча ничего. Новое правило в `lint_sql.py` само не дублируется только если
-  его якорь не в `COVERED`; если закрыли правило у себя — добавить якорь туда.
+- `plugins-local/sqlkit/lua/sqlkit/std.lua` — `:SqlLintStd`: the external `tools/lint_sql.py`
+  of the `mssql-repo-skills:sql-standards` skill as an addition to `sqlkit.lint`, not a
+  replacement: it reads the file from disk and git (not the buffer) and prints only
+  `file:line: anchor text`, but it has ~85 rules, file-level ones included (BOM/CRLF,
+  GRANT, OptionsDB, the Desc header, `_TAB`/`_FK`/Alter). It runs asynchronously on
+  `BufWritePost` (lines changed vs HEAD, a new file — all of it); `:SqlLintStd!` checks the
+  whole file. That the script is there is also checked asynchronously (`fs_stat`): without
+  the network the check hangs, so at most one is in flight, and saves made meanwhile wait
+  for its answer (per buffer — the last one). Diagnostics have their own namespace, source
+  `lint_sql`. Findings with anchors that `sqlkit.lint` already has or that `:SqlFormat`
+  fixes (`std.COVERED`; the hygiene ones there, `H1-H4`, = our `A2`/`A6`/`B1`) are dropped —
+  otherwise a line is underlined twice. If the buffer was edited while the script ran, the
+  result is thrown away (the line numbers are already wrong); exit code 2 leaves the
+  previous diagnostics alone. The path to the script is `vim.g.sqlkit_lint_sql` (by default
+  the skills repository on `X:`), the interpreter is `vim.g.sqlkit_python`; without the
+  script or python nothing happens, silently. A new rule in `lint_sql.py` is kept from
+  being duplicated only if its anchor is in `COVERED`; when a rule gets implemented here,
+  add its anchor there.
 - `plugins-local/sqlkit/lua/sqlkit/trim.lua` — trailing spaces and tabs on save
   of `.sql` in the dgsql/esql mirrors (`BufWritePre` in
   `lua/config/autocmds.lua`). Only in lines changed against the file on disk (a
