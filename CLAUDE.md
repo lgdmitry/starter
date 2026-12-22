@@ -52,7 +52,7 @@ which-key's `getcharstr()` loop does not run under `--headless`, so a fed
 `<leader>` sequence never resolves — even the latin control case fails. Test
 key handling interactively instead, or by asking for a one-line `:lua` check.
 
-Two things that will waste time otherwise:
+Three things that will waste time otherwise:
 
 - Pass **Windows paths** to `nvim.exe` (`C:/Users/...`). An MSYS-style
   `/c/Users/...` path is not found, `luafile` fails silently-ish and headless
@@ -60,6 +60,10 @@ Two things that will waste time otherwise:
 - Starting nvim (headless included) can install or update plugins and rewrite
   `lazy-lock.json`. Check `git status` afterwards and don't fold that into an
   unrelated commit.
+- `-u NONE` keeps the main config folder in `runtimepath`, so in a git worktree
+  `require("config.…")` silently loads the main folder's file. Use `dofile` with
+  an absolute path there. The specs below are not affected: their runners set
+  `package.path` themselves.
 
 The mssql plugin has specs in `plugins-local/mssql/tests/` (own tiny runner, no
 plugins, fake server and repo from `tests/fixtures.lua` there). Run them after
