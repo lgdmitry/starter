@@ -40,6 +40,11 @@ function M.progress(msg, title)
   local id = "sqlprogress" .. progress_seq
   local timer, frame = vim.uv.new_timer(), 0
   local function draw()
+    -- кадр мог встать в очередь до stop(): он нарисовал бы уже спрятанное уведомление
+    -- заново, и крутилка осталась бы висеть
+    if not timer then
+      return
+    end
     frame = frame % #SPINNER + 1
     notifier.notify(msg, vim.log.levels.INFO, {
       id = id,
@@ -330,24 +335,34 @@ end
 
 ---sqlcmd на подключении conn в базе database с аргументами extra.
 ---@param on_done fun(code: integer, text: string, cancelled: boolean) вызывается вне основного цикла
----@return table? процесс; nil — sqlcmd не нашёлся, запускать было нечего
+---@return table? процесс; nil — запустить не удалось (уведомление уже показано), колбэка
+---не будет
 function M.sqlcmd(conn, database, extra, on_done)
   if not M.ensure() then
     return nil
   end
-  local args, env = M.auth_args(conn.url)
-  local cmd = vim.list_extend({ "sqlcmd" }, args)
-  vim.list_extend(cmd, { "-d", database })
-  vim.list_extend(cmd, extra)
   local job = { label = conn.name .. "/" .. database }
-  job.proc = vim.system(cmd, { env = env }, function(res)
-    jobs[job] = nil
-    on_done(
-      res.code,
-      (M.output_to_utf8((res.stdout or "") .. (res.stderr or "")):gsub("\r", "")),
-      job.cancelled == true
-    )
+  -- vim.system бросает исключение, если запускать нечего, а разбор URL — на кривом URL;
+  -- без pcall вызывающий не дошёл бы до остановки крутилки
+  local ok = pcall(function()
+    local args, env = M.auth_args(conn.url)
+    local cmd = vim.list_extend({ "sqlcmd" }, args)
+    vim.list_extend(cmd, { "-d", database })
+    vim.list_extend(cmd, extra)
+    job.proc = vim.system(cmd, { env = env }, function(res)
+      jobs[job] = nil
+      on_done(
+        res.code,
+        (M.output_to_utf8((res.stdout or "") .. (res.stderr or "")):gsub("\r", "")),
+        job.cancelled == true
+      )
+    end)
   end)
+  if not ok then
+    -- текст ошибки не показываем: в нём может оказаться URL или аргументы с учёткой
+    M.notify("sqlcmd не запустился: " .. job.label, vim.log.levels.ERROR)
+    return nil
+  end
   jobs[job] = true
   return job.proc
 end

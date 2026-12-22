@@ -171,3 +171,100 @@ describe("select", function()
     eq("dgsql_dev", LIST[1].name)
   end)
 end)
+
+---Подставной Snacks.notifier: что показывали и что прятали.
+local function stub_notifier()
+  local seen = { shown = 0, hidden = 0 }
+  _G.Snacks = {
+    notifier = {
+      notify = function()
+        seen.shown = seen.shown + 1
+      end,
+      hide = function()
+        seen.hidden = seen.hidden + 1
+      end,
+    },
+  }
+  return seen
+end
+
+describe("progress", function()
+  it(
+    "отрисовка, вставшая в очередь до остановки, уведомление не возвращает",
+    function()
+      local sql = t.fresh()
+      local snacks, new_timer, tick = Snacks, vim.uv.new_timer, nil
+      local seen = stub_notifier()
+      vim.uv.new_timer = function()
+        return {
+          start = function(_, _, _, cb)
+            tick = cb
+          end,
+          stop = function() end,
+          close = function() end,
+        }
+      end
+      local stop = sql.progress("x")
+      vim.uv.new_timer = new_timer
+      tick() -- таймер сработал: draw в очереди
+      stop()
+      vim.v.errmsg = ""
+      vim.wait(50)
+      _G.Snacks = snacks
+      eq({ shown = 1, hidden = 1 }, seen)
+      eq("", vim.v.errmsg)
+    end
+  )
+end)
+
+describe("sqlcmd не запустился", function()
+  local SECRET = "secret-user"
+
+  ---M.sqlcmd, у которого падает разбор URL (broken = "auth") или сам vim.system.
+  local function launch(broken)
+    local sql = t.fresh()
+    local notes = {}
+    sql.ensure = function()
+      return true
+    end
+    sql.notify = function(msg, level)
+      notes[#notes + 1] = { msg = msg, level = level }
+    end
+    sql.auth_args = function()
+      if broken == "auth" then
+        error("bad url " .. SECRET)
+      end
+      return { "-S", "h", "-U", SECRET }, {}
+    end
+    local system = vim.system
+    vim.system = function()
+      error("ENOENT: no such file or directory")
+    end
+    local snacks = Snacks
+    local seen = stub_notifier()
+    local ok, err = pcall(sql.run, { conn = { name = "c", url = "" }, db = "d", progress = "идёт" }, function()
+      error("колбэка быть не должно")
+    end)
+    local direct_ok, direct = pcall(sql.sqlcmd, { name = "c", url = "" }, "d", {}, function() end)
+    vim.system, _G.Snacks = system, snacks
+    eq(true, ok, tostring(err))
+    eq(true, direct_ok, tostring(direct))
+    eq(nil, direct)
+    eq(1, seen.hidden, "индикатор погашен")
+    eq(2, #notes, "по одному уведомлению на запуск")
+    for _, n in ipairs(notes) do
+      eq(vim.log.levels.ERROR, n.level)
+      eq(nil, n.msg:find(SECRET, 1, true), n.msg)
+    end
+  end
+
+  it(
+    "vim.system бросил исключение — уведомление и nil, индикатор погашен",
+    function()
+      launch("system")
+    end
+  )
+  it("то же, когда не разобрался URL", function()
+    launch("auth")
+  end)
+end)
