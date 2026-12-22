@@ -27,6 +27,19 @@ vim.schedule(function()
   end
 end)
 
+-- LazyVim включает wrap всем текстовым файлам (группа lazyvim_wrap_spell), а .txt здесь —
+-- в основном выгрузки :SqlExport: с переносом строк колонки широкой таблицы рассыпаются.
+-- Группу не удаляем: markdown и сообщениям коммитов перенос нужен. Этот файл грузится после
+-- автокоманд LazyVim, поэтому последнее слово за нами.
+vim.api.nvim_create_autocmd("FileType", {
+  group = vim.api.nvim_create_augroup("text_nowrap", { clear = true }),
+  pattern = "text",
+  desc = "Не переносить длинные строки в .txt",
+  callback = function()
+    vim.opt_local.wrap = false
+  end,
+})
+
 -- Репозитории-зеркала T-SQL (c:/repo/dgsql, c:/repo/esql): .sql файлы там в utf-8 с BOM
 -- и CRLF.
 -- Раньше это задавал .editorconfig внутри dgsql, но Neovim ругался на charset, которого нет
