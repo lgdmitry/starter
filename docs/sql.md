@@ -95,7 +95,12 @@ knows nothing about dadbod, `sqlcmd` or connections, and has its own specs in
   connection instead of the rules.
   `:SqlRun` (`<leader>dx`, or `<F5>` in any mode, insert included — it
   overrides the deploy `<F5>` in query buffers) runs it, or the visual
-  selection in any sql buffer. A `-- sqlquery: conn/db` line *below* the
+  selection in any sql buffer. The visual keys (`<leader>dx`, `<F5>`,
+  `<leader>do`, `<leader>dO`) send exactly what is selected (`getregion`:
+  charwise, block — ragged `$` included — or whole lines), except that a
+  section header cut by the selection still counts as the whole line; a typed
+  range (`:'<,'>SqlRun`, `:5,10SqlExport`) is always whole lines.
+  A `-- sqlquery: conn/db` line *below* the
   first one starts a section that runs on its own connection
   (`mssql.query.sections`): the same query against dev and test in one file,
   answers in one window, each under its section's header. Sections run one

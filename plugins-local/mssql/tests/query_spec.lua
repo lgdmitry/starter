@@ -669,3 +669,171 @@ describe(":SqlSave", function()
     end
   )
 end)
+
+describe("выделение", function()
+  local LINE = "delete dbo.Orders /* */ select 1 as x"
+  local BUF = {
+    "-- sqlquery: dgsql_dev/datagroup",
+    "select 1 as a",
+    "",
+    "-- sqlquery: dgsql_test/datagroup",
+    LINE,
+    "select 2 as b",
+    "select 3 as c",
+  }
+
+  ---Выделить клавишами keys и нажать lhs; возвращает запуски { куда, строки }.
+  local function visual(lines, keys, lhs)
+    local q = setup()
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+    local sql = require("mssql.conn")
+    sql.ensure = function()
+      return true
+    end
+    local runs = {}
+    sql.run = function(o, cb)
+      local body = vim.list_slice(o.lines)
+      if body[1] == "SET NOCOUNT ON;" then
+        table.remove(body, 1)
+      end
+      runs[#runs + 1] = { o.conn.name .. "/" .. o.db, body }
+      cb(0, "n\n1\n")
+    end
+    require("mssql.win").show = function() end
+    local out = vim.fs.normalize(vim.fn.tempname()) .. "/sel.txt"
+    local input = vim.ui.input
+    vim.ui.input = function(_, cb)
+      cb(out)
+    end
+    local leader = vim.g.mapleader or "\\"
+    local press = lhs:gsub("<leader>", leader)
+    vim.api.nvim_feedkeys(vim.keycode(keys .. press), "xt", false)
+    vim.ui.input = input
+    local mode = vim.fn.mode()
+    vim.cmd("silent! edit!")
+    return runs, mode
+  end
+
+  for _, lhs in ipairs({ "<leader>dx", "<F5>", "<leader>do", "<leader>dO" }) do
+    describe(lhs, function()
+      local dest = lhs == "<leader>dO" and "crocus_dev/Crocus" or nil
+      local function check(keys, conn, expected)
+        if dest then
+          answer({ "crocus_dev", "Crocus" })
+        end
+        local runs, mode = visual(BUF, keys, lhs)
+        eq("n", mode)
+        -- выгрузка секций ещё не понимает: у неё сверяется только текст
+        if lhs == "<leader>do" then
+          eq({ expected }, { runs[1][2] })
+        else
+          eq({ { dest or conn, expected } }, runs)
+        end
+      end
+      it("v внутри строки — только выделенное", function()
+        check("5G0f/fsv$h", "dgsql_test/datagroup", { "select 1 as x" })
+      end)
+      it("v через несколько строк", function()
+        check("5G0f/fsvj0fa", "dgsql_test/datagroup", { "select 1 as x", "select 2 a" })
+      end)
+      it("<C-v> — прямоугольник", function()
+        check("6G0<C-v>j5l", "dgsql_test/datagroup", { "select", "select" })
+      end)
+      it("V — строки целиком", function()
+        check("6GVj", "dgsql_test/datagroup", { "select 2 as b", "select 3 as c" })
+      end)
+      it("выделение снизу вверх", function()
+        check("7G05lvk0", "dgsql_test/datagroup", { "select 2 as b", "select" })
+      end)
+      it("внутри второй секции — на её подключение", function()
+        check("6G0ve", "dgsql_test/datagroup", { "select" })
+      end)
+    end)
+  end
+
+  it("<C-v> с $ — каждая строка до конца, а не до курсора", function()
+    local runs = visual({ "delete from t", "delete from t where id = 1" }, "2G0<C-v>k$", "<leader>dx")
+    eq({ "delete from t", "delete from t where id = 1" }, runs[1][2])
+    runs = visual({ "select 1", "select 2 as much_longer", "select 3" }, "1G0<C-v>2j$", "<leader>dx")
+    eq({ "select 1", "select 2 as much_longer", "select 3" }, runs[1][2])
+  end)
+
+  it("<C-v> с $ не с первой колонки — то же, что копирует y", function()
+    ---Без пробелов в конце строк: на сервере они ничего не значат.
+    local function rtrim(list)
+      return vim.tbl_map(function(l)
+        return (l:gsub("%s+$", ""))
+      end, list)
+    end
+    for label, case in pairs({
+      ["с третьей колонки"] = { { "xx select 1", "xx select 2 as longer" }, "1G03l<C-v>j$" },
+      ["строка короче левого края"] = {
+        { "xxxxxxxx select 1", "ab", "xxxxxxxx select 3 as longer" },
+        "1G09l<C-v>2j$",
+      },
+      ["табы и кириллица слева"] = {
+        { "\tпривет select 1", "\tпривет select 22 as longer", "        привет select 3" },
+        "1G0fs<C-v>2j$",
+      },
+      ["таб разрезан краем блока"] = {
+        { "abcd select 1", "\tselect 2 as longer" },
+        "1G05l<C-v>j$",
+      },
+    }) do
+      local lines, keys = case[1], case[2]
+      setup()
+      vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+      vim.fn.setreg('"', "")
+      -- report: иначе «block of 3 lines yanked» посреди вывода раннера
+      local report = vim.o.report
+      vim.o.report = 9999
+      vim.api.nvim_feedkeys(vim.keycode(keys .. "y"), "xt", false)
+      vim.o.report = report
+      local yanked = vim.fn.getreg('"', 1, true)
+      vim.cmd("silent! edit!")
+      local runs = visual(lines, keys, "<leader>dx")
+      t.truthy(runs[1], label .. ": ничего не выполнилось")
+      eq(rtrim(yanked), rtrim(runs[1][2]), label)
+    end
+  end)
+
+  it(
+    "выделение с середины строки заголовка не меняет цель секции",
+    function()
+      local runs = visual(BUF, "4G0fqvj$", "<leader>dx")
+      eq({ { "dgsql_test/datagroup", { LINE } } }, runs)
+      runs = visual(BUF, "2G0v4G0fd", "<leader>dx")
+      local header = "-- sqlquery: dgsql_test/datagroup"
+      eq(
+        { { "dgsql_dev/datagroup", { "select 1 as a", "", header } } },
+        runs,
+        "остаток заголовка — целым комментарием"
+      )
+    end
+  )
+
+  it("метки '< и '> остаются для построчных команд", function()
+    local q = setup()
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, BUF)
+    local sql = require("mssql.conn")
+    sql.ensure = function()
+      return true
+    end
+    local runs = {}
+    sql.run = function(o, cb)
+      runs[#runs + 1] = o.lines
+      cb(0, "n\n1\n")
+    end
+    require("mssql.win").show = function() end
+    local leader = vim.g.mapleader or "\\"
+    vim.api.nvim_feedkeys(vim.keycode("5G0f/fsv$h" .. leader .. "dx"), "xt", false)
+    eq({ 5, 6 }, { vim.api.nvim_buf_get_mark(0, "<")[1] + 0, vim.api.nvim_buf_get_mark(0, ">")[1] + 1 })
+    eq("select 1 as x", table.concat(runs[1], "\n"))
+    vim.cmd("'<,'>SqlRun")
+    eq({ LINE }, runs[2], ":'<,'>SqlRun — построчно")
+    vim.cmd("5,6SqlRun")
+    eq({ LINE, "select 2 as b" }, runs[3])
+    vim.cmd("silent! edit!")
+    t.truthy(q)
+  end)
+end)

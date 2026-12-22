@@ -513,18 +513,50 @@ function M.switch()
   end)
 end
 
+---Цель из строки заголовка номер i; nil — строка не заголовок.
+local function header_at(all, i)
+  local text = all[i] or ""
+  return M.parse_header(i == 1 and text:gsub("^\239\187\191", "") or text)
+end
+
+---Строки буфера и диапазон команды. С выделением (opts.region, по элементу на строку
+---диапазона) — ещё и копия, где эти строки урезаны до выделенного. Строки заголовков
+---остаются целыми: обрезанный «-- sqlquery: dgsql_test/dat» увёл бы запрос не туда, а
+---остаток заголовка без «--» уехал бы на сервер текстом.
+---@return string[] all, integer line1, integer line2, string[] text
+local function command_range(opts)
+  local all = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+  local line1, line2 = 1, #all
+  if opts.range > 0 then
+    line1, line2 = opts.line1, opts.line2
+  end
+  local text = all
+  if opts.region then
+    text = vim.list_extend({}, all)
+    for i, s in ipairs(opts.region) do
+      local n = line1 + i - 1
+      if not header_at(all, n) then
+        text[n] = s
+      end
+    end
+  end
+  return all, line1, line2, text
+end
+
 ---Секции строк line1..line2 буфера: заголовок `-- sqlquery: conn/db` в любом месте
 ---начинает новую, и до следующего заголовка запрос идёт туда — так в одном файле
 ---держат один и тот же запрос к dev и test и сравнивают ответы. Диапазон с середины
 ---секции берёт цель ближайшего заголовка выше. Строка заголовка в запрос не попадает,
 ---пустые секции выкидываются.
+---text — те же строки с урезанными по выделению: из них берётся запрос, а заголовки
+---ищутся в all — по целым строкам.
 ---@return { ctx: table?, line: integer, lines: string[] }[] ctx = nil — заголовка выше
 ---нет (цель по обычным правилам); line — строка заголовка (0 — без него)
-function M.sections(all, line1, line2)
+function M.sections(all, line1, line2, text)
   local function header(i)
-    local text = all[i] or ""
-    return M.parse_header(i == 1 and text:gsub("^\239\187\191", "") or text)
+    return header_at(all, i)
   end
+  text = text or all
   local cur = { line = 0, lines = {} }
   for i = line1, 1, -1 do
     local ctx = header(i)
@@ -542,7 +574,7 @@ function M.sections(all, line1, line2)
         list[#list + 1] = cur
       end
     else
-      cur.lines[#cur.lines + 1] = all[i]
+      cur.lines[#cur.lines + 1] = text[i]
     end
   end
   return vim.tbl_filter(function(s)
@@ -611,24 +643,21 @@ local function run_sections(sections, default)
   step(1)
 end
 
----:SqlRun — выполнить буфер целиком или строки диапазона (в визуальном режиме — выделение).
+---:SqlRun — выполнить буфер целиком или строки диапазона; клавиши visual зовут её с
+---точным выделенным текстом (opts.region, см. run_selection).
 ---Есть заголовки `-- sqlquery:` ниже первой строки — по секциям (M.sections), каждая
 ---на своём подключении; с ! заголовки не в счёт, всё уходит туда, куда выбрали.
 function M.run(opts)
   if not sql.ensure("SqlQuery") then
     return
   end
-  local all = vim.api.nvim_buf_get_lines(0, 0, -1, false)
-  local line1, line2 = 1, #all
-  if opts.range > 0 then
-    line1, line2 = opts.line1, opts.line2
-  end
-  local lines = vim.list_slice(all, line1, line2)
+  local all, line1, line2, text = command_range(opts)
+  local lines = vim.list_slice(text, line1, line2)
   if vim.trim(table.concat(lines, "\n")) == "" then
     return notify("нечего выполнять", vim.log.levels.WARN)
   end
 
-  local sections = M.sections(all, line1, line2)
+  local sections = M.sections(all, line1, line2, text)
   local split, bare = false, false
   for _, s in ipairs(sections) do
     split = split or s.line > 1
@@ -801,8 +830,8 @@ function M.export(opts)
   if not sql.ensure("SqlExport") then
     return
   end
-  local lines = opts.range > 0 and vim.api.nvim_buf_get_lines(0, opts.line1 - 1, opts.line2, false)
-    or vim.api.nvim_buf_get_lines(0, 0, -1, false)
+  local _, line1, line2, text = command_range(opts)
+  local lines = vim.list_slice(text, line1, line2)
   if vim.trim(table.concat(lines, "\n")) == "" then
     return notify("нечего выполнять", vim.log.levels.WARN)
   end
@@ -933,12 +962,48 @@ function M.export_files(files, opts)
   step(1)
 end
 
+---Выполнить command (M.run или M.export) по выделению. Диапазон :'<,'> — всегда целые
+---строки: из «delete … /* */ select 1» с выделенным select выполнялся и delete. Поэтому
+---клавиши берут сам выделенный текст, а команды, набранные руками, построчные.
+local function run_selection(command, bang)
+  local mode = vim.fn.mode()
+  local from, to = vim.fn.getpos("v"), vim.fn.getpos(".")
+  local kind = mode
+  -- `$` в блоке тянет выделение до конца каждой строки, а по двум углам этого не видно:
+  -- без ширины длинные строки обрезались бы по той, где курсор, — delete ушёл бы без where
+  if mode == "\22" and vim.fn.winsaveview().curswant == vim.v.maxcol then
+    -- ширина — по самой длинной строке: getregion прибавляет её к левой колонке блока, и
+    -- заведомо огромное число вроде v:maxcol переполняется («string length overflow»)
+    local width = 1
+    for _, line in ipairs(vim.fn.getline(math.min(from[2], to[2]), math.max(from[2], to[2]))) do
+      width = math.max(width, vim.fn.strdisplaywidth(line))
+    end
+    kind = mode .. width
+  end
+  local region = vim.fn.getregion(from, to, { type = kind })
+  -- выходим из visual: метки '< и '> остаются, а окно ответа открывается из normal
+  vim.cmd("normal! \27")
+  command({
+    range = 2,
+    line1 = math.min(from[2], to[2]),
+    line2 = math.max(from[2], to[2]),
+    region = region,
+    bang = bang,
+    args = "",
+  })
+end
+
 function M.setup()
   M.prune()
   -- Глобально: <leader>dt должен заводить запрос откуда угодно, а не только из уже
   -- открытого .sql — иначе до базы приходится идти через :DBUI.
   local function map(mode, lhs, rhs, desc)
     vim.keymap.set(mode, lhs, rhs, { desc = desc })
+  end
+  local function visual(command, bang)
+    return function()
+      run_selection(command, bang or false)
+    end
   end
   map("n", "<leader>dt", "<cmd>SqlQueryFile<cr>", "Новый постоянный запрос к базе файла")
   -- в буфере запроса перекрыт своим (map_keys) — там это смена его подключения
@@ -954,8 +1019,8 @@ function M.setup()
     "<cmd>SqlQueryFile!<cr>",
     "Новый постоянный запрос, выбрав подключение и базу"
   )
-  map("x", "<leader>dx", ":<C-u>'<,'>SqlRun<cr>", "Выполнить выделенный запрос")
-  map("x", "<F5>", ":<C-u>'<,'>SqlRun<cr>", "Выполнить выделенный запрос")
+  map("x", "<leader>dx", visual(M.run), "Выполнить выделенный запрос")
+  map("x", "<F5>", visual(M.run), "Выполнить выделенный запрос")
   map(
     "n",
     "<leader>do",
@@ -965,7 +1030,7 @@ function M.setup()
   map(
     "x",
     "<leader>do",
-    ":<C-u>'<,'>SqlExport<cr>",
+    visual(M.export),
     "Выполнить выделенное, ответ — в файл (спросит путь)"
   )
   -- как <leader>dD/<leader>dT: заглавная — выбрать подключение и базу руками
@@ -978,7 +1043,7 @@ function M.setup()
   map(
     "x",
     "<leader>dO",
-    ":<C-u>'<,'>SqlExport!<cr>",
+    visual(M.export, true),
     "Выгрузить выделенное, выбрав подключение и базу"
   )
 
