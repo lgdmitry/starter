@@ -129,7 +129,9 @@ M.BINARY = set("= < > <> <= >= != !< !> + - * / % & | ^ += -= *= /= %= &= |= ^="
 -- Токены
 
 local function width(s)
-  local tail = s:match("[^\n]*$")
+  -- не match("[^\n]*$"): он пробует каждую позицию и на длинной строке, за которой есть
+  -- ещё перевод (блочный комментарий), откатывается квадратично — секунды на файл
+  local tail = s:sub((s:find("\n[^\n]*$") or 0) + 1)
   return vim.api.nvim_strwidth(tail)
 end
 M.width = width

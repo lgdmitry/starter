@@ -840,3 +840,60 @@ describe("SqlFormat: строки, которые переписал бы фор
     eq({}, lint.unformatted(lines("    set  @a  =   1"), true))
   end)
 end)
+
+describe("большие файлы", function()
+  it(
+    "длинная строка в блочном комментарии не подвешивает разбор",
+    function()
+      local token = require("sqlkit.token")
+      local long = string.rep("x", 50000)
+      local text = src({ "/*", "a", long, "b", "*/ select 1", "  from T" })
+      local start = vim.uv.hrtime()
+      local recs = token.tokenize(text, 8)
+      local ms = (vim.uv.hrtime() - start) / 1e6
+      truthy(ms < 1000, ("tokenize занял %d мс"):format(ms))
+      local sig = token.flatten(recs)
+      local got = {}
+      for _, tk in ipairs(sig) do
+        got[#got + 1] = { tk.s, tk.l, tk.c }
+      end
+      eq({ { "select", 5, 3 }, { "1", 5, 10 }, { "from", 6, 2 }, { "T", 6, 7 } }, got)
+      eq({ 1, 5 }, { recs[1].first, recs[1].last })
+    end
+  )
+  it("width — ширина хвоста после последнего перевода строки", function()
+    local token = require("sqlkit.token")
+    eq(0, token.width(""))
+    eq(3, token.width("abc"))
+    eq(0, token.width("abc\n"))
+    eq(2, token.width("a\n\nбв"))
+    eq(1, token.width("\nz"))
+  end)
+  it(
+    "изменённых строк нет — файл не разбирается, диагностика снята",
+    function()
+      local buf = vim.api.nvim_create_buf(false, true)
+      vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "select * from T" })
+      vim.bo[buf].filetype = "sql"
+      local ns = vim.api.nvim_create_namespace("sqllint")
+      vim.diagnostic.set(ns, buf, { { lnum = 0, col = 0, message = "старое" } })
+      vim.b[buf].gitsigns_status_dict = {}
+      local gitsigns, check = package.loaded.gitsigns, lint.check
+      package.loaded.gitsigns = {
+        get_hunks = function()
+          return {}
+        end,
+      }
+      local parsed = false
+      lint.check = function(lines)
+        parsed = true
+        return check(lines)
+      end
+      lint.lint(buf)
+      package.loaded.gitsigns, lint.check = gitsigns, check
+      eq(false, parsed, "разбор")
+      eq({}, vim.diagnostic.get(buf, { namespace = ns }))
+      vim.api.nvim_buf_delete(buf, { force = true })
+    end
+  )
+end)

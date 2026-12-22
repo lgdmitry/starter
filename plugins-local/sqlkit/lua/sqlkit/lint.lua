@@ -1521,7 +1521,9 @@ function M.lint(buf)
   local lines_set = scope(buf, function()
     M.lint(buf)
   end)
-  if not lines_set then
+  -- пустой набор — изменённых строк нет: всё найденное отсеялось бы, а разбор большого
+  -- файла не бесплатен и повторяется на каждое обновление gitsigns
+  if not lines_set or lines_set ~= true and not next(lines_set) then
     vim.diagnostic.reset(ns, buf)
     return
   end
@@ -1541,9 +1543,7 @@ function M.lint(buf)
       diags[#diags + 1] = d
     end
   end
-  if lines_set == true or next(lines_set) then
-    vim.list_extend(diags, M.unformatted(lines, lines_set, { tabstop = vim.bo[buf].tabstop }))
-  end
+  vim.list_extend(diags, M.unformatted(lines, lines_set, { tabstop = vim.bo[buf].tabstop }))
   for _, d in ipairs(diags) do
     d.source = "sqllint"
   end

@@ -116,7 +116,8 @@ knows nothing about dadbod, `sqlcmd` or connections, and has its own specs in
   message starts with the rule anchor `S20: …`) by the same standard, only on
   lines changed vs git — gitsigns hunks, re-run on `User GitSignsUpdate`; a
   file not yet added to git counts as new entirely (gitsigns doesn't attach
-  to untracked files, so `git ls-files` is asked once per buffer). `:SqlLint!`
+  to untracked files, so `git ls-files` is asked once per buffer). With no
+  changed lines the file is not parsed at all. `:SqlLint!`
   switches the buffer to the whole file, `:SqlLint` back. Token rules are
   WARN, structural ones are HINT — heuristics over a pre-pass (`annotate`:
   paren depth, GO batches, the procedure and its END, begin/try/case stack),
