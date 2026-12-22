@@ -139,9 +139,18 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   comment columns) for every block the range touches. Columns come from the
   rules alone (longest element), not from how neighbouring legacy lines are
   aligned. Does not re-layout statements (clauses, `case`, `begin`/`end`).
-  Line count never changes. `sqlfluff` from the `lang.sql` extra is removed
-  entirely (mason, nvim-lint, conform — `lua/plugins/dadbod.lua`): as a
-  format-on-save formatter it rewrote whole legacy files.
+  Line count never changes, and a second run changes nothing: the block passes
+  repeat while something moves (four at most). List boundaries follow bracket
+  depth, not only indents: inside brackets without `select` everything between
+  them is one list, an element starting on the bracket's line stays put, and a
+  clause (`from`, `where`, …) at the list's depth ends it. After a `(select` in
+  mid-line the column comes from that `select` (fields already 3 right of it),
+  else from its `from`, else fields don't move; in a CTE list only the comma
+  moves. A line with a lone `\r` inside is left as is (rebuilding it would glue
+  words). `GO 5` and `GO -- …` end a batch like `GO`. `sqlfluff` from the
+  `lang.sql` extra is removed entirely (mason, nvim-lint, conform —
+  `lua/plugins/dadbod.lua`): as a format-on-save formatter it rewrote whole
+  legacy files.
 - `plugins-local/sqlkit/lua/sqlkit/lint.lua` — `:SqlLint`: `vim.diagnostic` (source `sqllint`,
   message starts with the rule anchor `S20: …`) by the same standard, only on
   lines changed vs git — gitsigns hunks, re-run on `User GitSignsUpdate`; a

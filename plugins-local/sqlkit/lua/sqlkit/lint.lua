@@ -101,10 +101,13 @@ local function annotate(sig)
     if t.k == "lparen" then
       depth = depth + 1
     end
-    if w == "go" and line_start(sig, i) and not (sig[i + 1] and sig[i + 1].l == t.el) then
+    -- `GO 5` — тот же конец пакета: счётчик относится к GO
+    local count = sig[i + 1] and sig[i + 1].k == "number" and sig[i + 1].l == t.el and 1 or 0
+    local after = sig[i + 1 + count]
+    if w == "go" and line_start(sig, i) and not (after and after.l == t.el) then
       -- следующий батч: незакрытое до GO дальше не тянется
       batches[#batches].last = i - 1
-      batches[#batches + 1] = { first = i + 1 }
+      batches[#batches + 1] = { first = i + 1 + count }
       stack, depth, tries, proc_open = {}, 0, 0, false
     elseif w == "begin" then
       local kind = block_begin(sig, i)

@@ -60,7 +60,8 @@ local function scan_back(get, lnum, visit)
   for l = lnum - 1, math.max(1, lnum - LOOKBACK), -1 do
     local line = get(l)
     local sig = parse(line)
-    if #sig == 1 and word(sig[1]) == "go" then
+    -- `GO 5` — та же граница: счётчик относится к GO
+    if word(sig[1]) == "go" and (#sig == 1 or #sig == 2 and sig[2].k == "number") then
       return nil
     end
     for i = #sig, 1, -1 do

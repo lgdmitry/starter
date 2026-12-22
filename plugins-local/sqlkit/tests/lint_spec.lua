@@ -897,3 +897,11 @@ describe("большие файлы", function()
     end
   )
 end)
+
+describe("границы пакета", function()
+  it("GO 5 и GO с комментарием кончают пакет", function()
+    for _, go in ipairs({ "go", "go 5", "GO -- next", "go 2 -- twice" }) do
+      eq({ "1:A2" }, hygiene(src({ "declare @a int", go, "set @a = 1", "exec p @x = @a" })), go)
+    end
+  end)
+end)

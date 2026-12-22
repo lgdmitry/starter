@@ -249,3 +249,105 @@ describe("диапазон", function()
     eq(5, #vim.split(run(src), "\n"))
   end)
 end)
+
+-- Проверяется и второй проход: форматирование уже отформатированного ничего не меняет
+local function stable(expected, lines)
+  local out = run(table.concat(lines, "\n"))
+  eq(table.concat(expected, "\n"), out)
+  eq(out, run(out), "второй проход")
+end
+
+describe("одиночный \\r внутри строки", function()
+  it("строка с ним не пересобирается: слова не склеиваются", function()
+    stable({ "select a,b\rfrom t" }, { "select a,b\rfrom t" })
+  end)
+  it("запятая через неё не переносится", function()
+    local src = { "select", "   a,", "b\rgo" }
+    stable(src, src)
+  end)
+end)
+
+describe("GO со счётчиком и комментарием", function()
+  it("кончает пакет так же, как голый GO", function()
+    stable(
+      { "CREATE TABLE #t (a int)", "GO 5", "select a from t" },
+      { "create table #t (a int)", "go 5", "select a from t" }
+    )
+    stable({ "GO -- next", "select a from t" }, { "go -- next", "select a from t" })
+  end)
+end)
+
+describe("один проход даёт окончательный результат", function()
+  it("висячие запятые вперемешку с разными отступами", function()
+    stable({
+      "declare",
+      "   @From   datetime",
+      "  ,@To     datetime",
+      "  ,@Count  int",
+      "  ,@Total  int",
+      "  ,@Name   varchar(10)",
+    }, {
+      "declare",
+      "  @From datetime,",
+      "  @To datetime,",
+      "  @Count int,",
+      "        @Total int,",
+      "  @Name varchar(10)",
+    })
+  end)
+end)
+
+describe("границы списка — по скобкам", function()
+  it("внутри скобок без select список — всё между ними", function()
+    stable({ "insert into T (", "   A", "  ,B", "  ,C)" }, { "insert into T (", "A", "  ,B", "    ,C)" })
+  end)
+  it("элемент на строке со скобкой остаётся на месте", function()
+    local src = { "exec p @x = dbo.f(@a", "  ,@b", ",@c", "      )" }
+    stable(src, src)
+  end)
+  it(
+    "from на глубине списка его завершает, как бы далеко ни стоял",
+    function()
+      stable({ "select", "   a", "  ,b", "        from t" }, { "select", "      a", "      ,b", "        from t" })
+    end
+  )
+end)
+
+describe("(select посреди строки", function()
+  it("поля уже на 3 от select — колонку задаёт он", function()
+    local src = { "  set @a = (select", "               x", "              ,y", "          from t)" }
+    stable(src, src)
+  end)
+  it("иначе — from этого подзапроса", function()
+    stable(
+      { "  if exists (select", "                x", "               ,y", "             from t)" },
+      { "  if exists (select", "               x", "              ,y", "             from t)" }
+    )
+  end)
+  it("без from поля не двигаются", function()
+    local src = { "  set @a = (select", "                 x", "                ,y)" }
+    stable(src, src)
+  end)
+end)
+
+describe("список CTE", function()
+  it("переносится только запятая, отступы не меняются", function()
+    stable({
+      "with a as (",
+      "  select 1 x",
+      ")",
+      ",b as (",
+      "  select 2 y",
+      ")",
+      "select x from a",
+    }, {
+      "with a as (",
+      "  select 1 x",
+      "),",
+      "b as (",
+      "  select 2 y",
+      ")",
+      "select x from a",
+    })
+  end)
+end)

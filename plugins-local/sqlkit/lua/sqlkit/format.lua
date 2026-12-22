@@ -85,6 +85,16 @@ end
 -- считается по всему тексту, чтобы фрагмент из середины понимал, где он; меняются
 -- только токены выбранных записей.
 
+-- `GO 5` и `GO -- комментарий` кончают пакет так же, как голый GO
+local function batch_end(rec)
+  for i = 2, #rec.toks do
+    if not (is_comment(rec.toks[i]) or (i == 2 and rec.toks[i].k == "number")) then
+      return false
+    end
+  end
+  return true
+end
+
 local function case_pass(recs, sig)
   local function edit(t, s)
     if recs[t.ri].sel then
@@ -132,7 +142,7 @@ local function case_pass(recs, sig)
         edit(t, "NULL")
       elseif w == "not" and nw == "null" then
         edit(t, "NOT")
-      elseif w == "go" and first_in_rec and #recs[t.ri].toks == 1 then
+      elseif w == "go" and first_in_rec and batch_end(recs[t.ri]) then
         edit(t, "GO")
         ddl, parens, blocks, proc_begin = nil, {}, {}, false
       elseif (w == "grant" or w == "deny" or w == "revoke") and first_in_rec then
@@ -322,7 +332,7 @@ local function lead_commas(recs)
     if last > 0 and is_comment(toks[last]) then
       last = last - 1
     end
-    if rec.sel and last > 1 and toks[last].k == "comma" then
+    if rec.sel and not rec.raw and last > 1 and toks[last].k == "comma" then
       local j = ri + 1
       while recs[j] and comment_only(recs[j]) do
         j = j + 1
@@ -333,6 +343,7 @@ local function lead_commas(recs)
       -- «списком» на её отступе, и comma_block сдвинул бы под него всё вокруг.
       if
         nxt
+        and not nxt.raw
         and not is_blank(nxt)
         and not comma_line(nxt)
         and nxt.toks[1].k ~= "rparen"
@@ -342,6 +353,7 @@ local function lead_commas(recs)
         table.insert(nxt.toks, 1, { k = "comma", s = ",", sp = 0 })
         nxt.toks[2].sp = 0
         nxt.dirty = true
+        recs.changed = true
       end
     end
   end
@@ -388,30 +400,193 @@ local function align_equals(recs, heads)
     if it.rec.toks[it.eq].sp ~= sp then
       it.rec.toks[it.eq].sp = sp
       it.rec.dirty = true
+      recs.changed = true
     end
   end
 end
 
+-- Строка с такого слова на глубине списка — уже другое предложение запроса, а не
+-- продолжение элемента, где бы она ни стояла. else/end сюда не входят: это хвост case.
+local CLAUSES = set([[
+  select from where group order having union except intersect into inner outer cross join
+  insert update delete merge declare exec execute if while print return raiserror go option
+]])
+local JOINS = set("left right full")
+
+local function clause_line(rec)
+  local w = lower(rec.toks[1])
+  if CLAUSES[w or ""] then
+    return true
+  end
+  return JOINS[w or ""] and not (rec.toks[2] and rec.toks[2].k == "lparen") or false
+end
+
+---Первое значимое слово записи, `;` перед `with` не в счёт.
+local function head_word(rec)
+  local t = rec.toks[1]
+  if t and t.k == "semi" then
+    t = rec.toks[2]
+  end
+  return lower(t)
+end
+
+---Элемент списка CTE: `, имя [(колонки)] as (`, в том числе разбитый на строки.
+local function cte_element(recs, j)
+  local toks, r = {}, j
+  while recs[r] and r <= j + 3 and #toks < 200 do
+    for _, t in ipairs(recs[r].toks) do
+      if not is_comment(t) then
+        toks[#toks + 1] = t
+      end
+    end
+    r = r + 1
+  end
+  local i = 2
+  if not toks[i] or not (toks[i].k == "word" or toks[i].k == "ident") then
+    return false
+  end
+  i = i + 1
+  if toks[i] and toks[i].k == "lparen" then
+    local depth = 0
+    repeat
+      depth = depth + (toks[i].k == "lparen" and 1 or toks[i].k == "rparen" and -1 or 0)
+      i = i + 1
+    until depth == 0 or not toks[i]
+  end
+  return lower(toks[i]) == "as" and toks[i + 1] ~= nil and toks[i + 1].k == "lparen"
+end
+
+---Стоит ли запятая j в списке CTE: назад по той же глубине до слова with.
+local function in_cte_list(recs, j)
+  if not cte_element(recs, j) then
+    return false
+  end
+  local d = recs[j].depth
+  for r = j - 1, 1, -1 do
+    local rec = recs[r]
+    if rec.depth < d then
+      -- with сразу за открывающей скобкой: RETURN (with a as (…)
+      return false
+    elseif rec.depth == d and not is_blank(rec) and not comment_only(rec) then
+      local w = head_word(rec)
+      if w == "with" then
+        return true
+      end
+      for _, t in ipairs(rec.toks) do
+        if lower(t) == "with" then
+          return true
+        end
+      end
+      if STARTERS[w or ""] or w == "go" then
+        return false
+      end
+    end
+  end
+  return false
+end
+
+---Позиция последней незакрытой `(` в строке; 0 — такой нет.
+local function open_paren(rec)
+  local stack = {}
+  for i, t in ipairs(rec.toks) do
+    if t.k == "lparen" then
+      stack[#stack + 1] = i
+    elseif t.k == "rparen" then
+      stack[#stack] = nil
+    end
+  end
+  return stack[#stack] or 0
+end
+
+---Чем занят остаток строки за последней незакрытой скобкой: "select" / "values" —
+---одно вводящее слово, элементы начнутся со следующей строки; "item" — первый элемент уже здесь.
+local function after_open(rec)
+  local i = open_paren(rec) + 1
+  local w = lower(rec.toks[i])
+  if w ~= "select" and w ~= "values" then
+    return "item"
+  end
+  i = i + 1
+  if w == "select" then
+    if lower(rec.toks[i]) == "distinct" or lower(rec.toks[i]) == "all" then
+      i = i + 1
+    end
+    if lower(rec.toks[i]) == "top" then
+      i = i + 1
+      if rec.toks[i] and rec.toks[i].k == "lparen" then
+        while rec.toks[i] and rec.toks[i].k ~= "rparen" do
+          i = i + 1
+        end
+      end
+      i = i + 1
+    end
+  end
+  while rec.toks[i] and is_comment(rec.toks[i]) do
+    i = i + 1
+  end
+  return rec.toks[i] and "item" or w
+end
+
+---Скобка в конце строки open_ri или за ней — перечень (аргументы, колонки, значения),
+---а не подзапрос: внутри него все запятые той же глубины — одного списка.
+local function paren_list(recs, open_ri, last)
+  local w
+  if last then
+    local r = open_ri + 1
+    while recs[r] and (is_blank(recs[r]) or comment_only(recs[r])) do
+      r = r + 1
+    end
+    w = recs[r] and head_word(recs[r])
+  else
+    local rec = recs[open_ri]
+    w = lower(rec.toks[open_paren(rec) + 1])
+  end
+  return w ~= "select" and w ~= "with" and w ~= "values"
+end
+
 ---Список с ведущими запятыми, найденный по первой из них (j): первый элемент,
----вводящая строка и все элементы с их строками-продолжениями.
+---вводящая строка и все элементы с их строками-продолжениями. Границы — по глубине скобок
+---(см. nesting), отступы решают только внутри одной глубины.
 local function comma_block(recs, j)
-  local c = recs[j].indent
+  local c, d, open = recs[j].indent, recs[j].depth, recs[j].open
+  if in_cte_list(recs, j) then
+    return nil
+  end
+  local plain = open and paren_list(recs, open, recs[j].open_last)
+  local function inner(r)
+    return recs[r].depth > d
+  end
   local k = j - 1
-  while k >= 1 and (comment_only(recs[k]) or (not is_blank(recs[k]) and recs[k].indent > c)) do
+  while
+    k >= 1
+    and k ~= open
+    and (
+      plain
+      or inner(k)
+      or comment_only(recs[k])
+      or (not is_blank(recs[k]) and recs[k].indent > c and not clause_line(recs[k]))
+    )
+  do
     k = k - 1
   end
   local f = k + 1
-  while f < j and comment_only(recs[f]) do
+  while f < j and (inner(f) or comment_only(recs[f])) do
     f = f + 1
   end
-  local parent, shared
-  if f < j then
+  local parent, shared, base
+  local opened = k >= 1 and k == open and not recs[j].open_last and after_open(recs[k]) or nil
+  if opened == "item" then
+    -- первый элемент — сразу за скобкой, на её строке
+    f, shared = k, true
+  elseif opened and f < j then
+    parent, base = k, opened
+  elseif f < j then
     -- Первый элемент — одно выражение со строками-продолжениями глубже него. Новая
     -- инструкция на его уровне значит, что запятая стоит левее своего списка и обход
     -- назад ушёл за его начало: «элементом» оказалось бы тело процедуры целиком.
     for r = f + 1, j - 1 do
       local rec = recs[r]
-      if not is_blank(rec) and not comment_only(rec) and rec.indent <= recs[f].indent then
+      if not inner(r) and not is_blank(rec) and not comment_only(rec) and rec.indent <= recs[f].indent then
         if STARTERS[lower(rec.toks[1]) or ""] then
           return nil
         end
@@ -423,10 +598,9 @@ local function comma_block(recs, j)
     -- том же отступе (после переноса висячей запятой), либо «select a» — вводящее
     -- слово вместе с первым элементом
     f = k
-    local w = lower(recs[k].toks[1])
-    if recs[k].indent == c and not comma_line(recs[k]) and not INTRODUCERS[w or ""] then
+    if k ~= open and recs[k].indent == c and not comma_line(recs[k]) and not INTRODUCERS[head_word(recs[k]) or ""] then
       local p = k - 1
-      while p >= 1 and comment_only(recs[p]) do
+      while p >= 1 and p ~= open and (inner(p) or comment_only(recs[p])) do
         p = p - 1
       end
       parent = p >= 1 and not is_blank(recs[p]) and p or nil
@@ -445,12 +619,19 @@ local function comma_block(recs, j)
   while true do
     local e = { head = i, lines = { i } }
     elems[#elems + 1] = e
+    local at = recs[i].indent
     i = i + 1
-    while recs[i] and not is_blank(recs[i]) do
+    while recs[i] do
       local r = recs[i]
-      if comma_line(r) and r.indent == c then
+      if r.depth < d then
         break
-      elseif r.indent > c or (comment_only(r) and r.indent > c) then
+      elseif r.depth > d then
+        table.insert(e.lines, i)
+      elseif is_blank(r) or comma_line(r) or r.toks[1].k == "rparen" then
+        break
+      elseif clause_line(r) then
+        break
+      elseif r.indent > at then
         table.insert(e.lines, i)
       elseif comment_only(r) then
         -- комментарий между элементами на уровне запятых: не сдвигаем, но и список
@@ -459,7 +640,7 @@ local function comma_block(recs, j)
         while recs[q] and comment_only(recs[q]) do
           q = q + 1
         end
-        if not (recs[q] and comma_line(recs[q]) and recs[q].indent == c) then
+        if not (recs[q] and comma_line(recs[q]) and recs[q].depth == d) then
           break
         end
       else
@@ -467,11 +648,45 @@ local function comma_block(recs, j)
       end
       i = i + 1
     end
-    if not (recs[i] and comma_line(recs[i]) and recs[i].indent == c) then
+    if not (recs[i] and comma_line(recs[i]) and recs[i].depth == d and recs[i].open == open) then
       break
     end
   end
-  return { elems = elems, parent = parent, shared = shared, first = f, last = i - 1 }
+  local col
+  if base == "values" then
+    col = recs[k].indent
+  elseif base == "select" and recs[k].toks[1].k ~= "lparen" then
+    -- подзапрос начат посреди строки: колонку задаёт его же from (S48), а не начало строки
+    local n, own = recs[i], col_before(recs[k], open_paren(recs[k]) + 1)
+    if recs[f].indent == own + 3 then
+      col = own
+    elseif n and n.depth == d and n.open == open and n.toks[1] and n.toks[1].k ~= "rparen" then
+      col = n.indent
+    else
+      parent = nil
+    end
+  end
+  return { elems = elems, parent = parent, col = col, shared = shared, first = f, last = i - 1 }
+end
+
+---Глубина скобок в начале каждой записи и запись, где открыта внутренняя из них.
+local function nesting(recs)
+  local stack = {}
+  for ri, rec in ipairs(recs) do
+    local top = stack[#stack]
+    rec.depth, rec.open, rec.open_last = #stack, top and top.ri or nil, top and top.last or false
+    local last = #rec.toks
+    while last > 0 and is_comment(rec.toks[last]) do
+      last = last - 1
+    end
+    for ti, t in ipairs(rec.toks) do
+      if t.k == "lparen" then
+        stack[#stack + 1] = { ri = ri, last = ti == last }
+      elseif t.k == "rparen" then
+        stack[#stack] = nil
+      end
+    end
+  end
 end
 
 ---Колонка, от которой считается отступ списка: первое слово вводящей строки,
@@ -493,6 +708,7 @@ local function shift(recs, lines, delta)
     if not is_blank(rec) then
       rec.indent = math.max(0, rec.indent + delta)
       rec.dirty = true
+      recs.changed = true
     end
   end
 end
@@ -507,6 +723,7 @@ local function touched(recs, a, b)
 end
 
 local function comma_blocks(recs)
+  nesting(recs)
   local done = {}
   for j, rec in ipairs(recs) do
     if comma_line(rec) and not done[j] then
@@ -518,7 +735,7 @@ local function comma_blocks(recs)
         if touched(recs, b.first, b.last) then
           -- S2: первый элемент на 3 от вводящей строки, запятые — на 2
           if b.parent and not b.shared then
-            local ct = parent_col(recs[b.parent]) + 2
+            local ct = (b.col or parent_col(recs[b.parent])) + 2
             for n, e in ipairs(b.elems) do
               shift(recs, e.lines, (n == 1 and ct + 1 or ct) - recs[e.head].indent)
             end
@@ -604,8 +821,12 @@ local function set_col(d, i, target)
   local rec = d.rec
   local sp = rec.toks[i].sp + target - col_before(rec, i)
   if sp ~= rec.toks[i].sp then
-    rec.toks[i].sp = math.max(1, sp)
-    rec.dirty = true
+    sp = math.max(1, sp)
+    if sp ~= rec.toks[i].sp then
+      rec.toks[i].sp = sp
+      rec.dirty = true
+      d.recs.changed = true
+    end
   end
 end
 
@@ -667,6 +888,7 @@ local function decl_blocks(recs)
   for _, rec in ipairs(recs) do
     local d = parse_decl(rec)
     if d then
+      d.recs = recs
       run[#run + 1] = d
       sel = sel or rec.sel
     else
@@ -690,13 +912,22 @@ local function run(lines, sel, opts)
   case_pass(recs, sig)
   date_parts(recs, sig)
   space_pass(recs, sig)
-  lead_commas(recs)
-  comma_blocks(recs)
-  decl_blocks(recs)
+  -- Блоки сдвигают колонки друг под другом (`=` уносит `(select`, перенесённая запятая
+  -- меняет список), поэтому — пока что-то меняется, иначе второй запуск давал бы другое.
+  -- Предел — на случай правил, спорящих между собой.
+  for _ = 1, 4 do
+    recs.changed = false
+    lead_commas(recs)
+    comma_blocks(recs)
+    decl_blocks(recs)
+    if not recs.changed then
+      break
+    end
+  end
 
   local out = {}
   for _, rec in ipairs(recs) do
-    out[#out + 1] = (rec.sel or rec.dirty) and rebuild(rec) or text:sub(rec.from, rec.to)
+    out[#out + 1] = (rec.sel or rec.dirty) and not rec.raw and rebuild(rec) or text:sub(rec.from, rec.to)
   end
   return vim.split(table.concat(out, "\n"), "\n", { plain = true })
 end

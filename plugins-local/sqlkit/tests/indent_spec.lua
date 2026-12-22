@@ -97,3 +97,14 @@ describe("клаузы", function()
     eq(4, indent("  select a from T\n  begin\n    set @a = 1\nfrom"), "select за begin — чужой")
   end)
 end)
+
+describe("границы пакета", function()
+  it("GO 5 и GO с комментарием — граница поиска пары, как и GO", function()
+    local function closing(go)
+      return indent("  begin\n" .. go .. "\nend")
+    end
+    for _, go in ipairs({ "go 5", "GO -- next" }) do
+      eq(closing("go"), closing(go), go)
+    end
+  end)
+end)

@@ -244,6 +244,11 @@ function M.tokenize(text, tabstop)
       bol = pos
       new_rec(pos)
     elseif c == " " or c == "\t" or c == "\r" then
+      -- Одиночный \r внутри строки пересборка потеряла бы, склеив слова по обе стороны
+      -- (GO со следующей инструкцией): такую строку форматтер оставляет как есть.
+      if c == "\r" and not text:find("^[ \t\r]*\n", pos) and not text:find("^[ \t\r]*$", pos) then
+        rec.raw = true
+      end
       if c == "\t" then
         recs.tabs[#recs.tabs + 1] = { l = ln, c = pos - bol }
         local step = at_start and 2 or tabstop
