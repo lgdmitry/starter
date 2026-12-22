@@ -295,14 +295,16 @@ end
 ---Записать постоянный запрос под путём new (тот же — просто сохранить), старый файл стереть.
 local function move(buf, new)
   local old = vim.fs.normalize(vim.api.nvim_buf_get_name(buf))
+  -- диск регистра не различает: это тот же файл, и после :file запись дала бы E13
+  local same = new:lower() == old:lower()
   vim.api.nvim_buf_call(buf, function()
-    if new == old then
+    if same then
       return vim.cmd("silent update")
     end
     vim.cmd("silent keepalt file " .. vim.fn.fnameescape(new))
     vim.cmd("silent write")
   end)
-  if new:lower() ~= old:lower() then
+  if not same then
     os.remove(old)
     -- :file оставляет незалистованный буфер со старым именем (keepalt не помогает),
     -- и в него вёл бы # — в файл, которого уже нет

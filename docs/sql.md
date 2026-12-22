@@ -106,7 +106,8 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   disk, and an auto-named one gets a label from the query (`mssql.query.slug`:
   a leading `--` comment, else the first object after
   `from`/`join`/`exec`/`update`/`into`) — `conn@db~Orders.sql`, so it can be
-  told apart in `:SqlQueryFile <Tab>`; `:SqlConn` keeps the label.
+  told apart in `:SqlQueryFile <Tab>`; `:SqlConn` keeps the label. A new name that differs only in case is the same
+  file and is not renamed.
   Auto-named persistent files (`conn@db`, `conn@db~N`, `conn@db~label[~N]`,
   where `conn` is an existing connection — `otchet@buh` is a hand-given name)
   last only for the day: after startup (`VimEnter`, so that the session is
