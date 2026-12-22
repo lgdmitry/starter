@@ -566,15 +566,19 @@ function M.query(conn, database, sql)
   vim.list_extend(cmd, { "-l", "10", "-h-1", "-W" })
   local co = coroutine.running()
   local yields = co and async[co]
+  -- пока query ждёт синхронно, команду не ввести, так что отменяют только асинхронные
+  local job = yields and { label = conn.name .. "/" .. database .. " (служебный запрос)" }
   local ok, res = pcall(function()
     if not yields then
       return vim.system(cmd, { env = env }):wait()
     end
-    vim.system(cmd, { env = env }, function(out)
+    job.proc = vim.system(cmd, { env = env }, function(out)
+      jobs[job] = nil
       vim.schedule(function()
         resume(co, out)
       end)
     end)
+    jobs[job] = true
   end)
   if not ok then
     local code = tostring(res):match("%f[%w]E%u+")
@@ -582,6 +586,9 @@ function M.query(conn, database, sql)
   end
   if yields then
     res = coroutine.yield()
+    if job.cancelled then
+      return {}, "запрос отменён"
+    end
   end
   if res.code ~= 0 then
     local text = M.output_to_utf8((res.stdout or "") .. (res.stderr or ""))

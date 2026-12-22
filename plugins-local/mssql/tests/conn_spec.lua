@@ -483,3 +483,39 @@ describe("output_to_utf8: повреждённый utf-8", function()
     eq(out .. "Ошибка входа\n", sql.output_to_utf8(out .. cp("Ошибка входа\n")))
   end)
 end)
+
+describe("отмена служебного запроса", function()
+  it(":SqlCancel прерывает запрос внутри async", function()
+    local sql = t.fresh()
+    sql.auth_args = function()
+      return {}, {}
+    end
+    local system, executable, on_exit, killed = vim.system, vim.fn.executable, nil, false
+    vim.fn.executable = function()
+      return 1
+    end
+    vim.system = function(_, _, cb)
+      on_exit = cb
+      return {
+        kill = function()
+          killed = true
+        end,
+      }
+    end
+    local rows, err
+    local ok, fail = pcall(sql.async, function()
+      rows, err = sql.query({ name = "c", url = "" }, "d", "select 1")
+    end)
+    vim.system, vim.fn.executable = system, executable
+    assert(ok, fail)
+    eq({ "c/d (служебный запрос)" }, sql.cancel())
+    eq(true, killed)
+    on_exit({ code = 1, stdout = "обрывок\n", stderr = "" })
+    vim.wait(100, function()
+      return rows ~= nil
+    end)
+    eq({}, rows)
+    eq("запрос отменён", err)
+    eq({}, sql.cancel(), "в списке не остался")
+  end)
+end)

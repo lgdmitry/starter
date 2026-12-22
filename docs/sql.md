@@ -19,7 +19,8 @@ dependency goes one way: `mssql` uses the tokenizer (`sqlkit.token`).
   `lua/config/sqldbs.lua`, plus `DB_UI_*` from a project `.env`), auth (a port
   in the URL goes as `-S host,port`),
   encodings, running `sqlcmd` asynchronously with a progress spinner;
-  `:SqlCancel` (`<leader>dc`) kills a running one.
+  `:SqlCancel` (`<leader>dc`) kills a running one, background lookups (database
+  lists, the registry) included.
 - `plugins-local/mssql/lua/mssql/target.lua` — *where* to go for a given file: which
   connection and which databases (see "Target resolution" below).
   `:SqlCacheClear` forgets what it cached. `:SqlWhere` (`<leader>di`) shows the
