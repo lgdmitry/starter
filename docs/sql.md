@@ -361,7 +361,9 @@ database) writes the result as a plain table to a file, columns truncated at
 prompt suggests `<name>.txt` next to the file, a relative answer is taken from
 the file's folder, Esc or an empty answer cancels. There is no overwrite
 confirmation on purpose: re-exporting into the same file is the usual case. An
-explicit path (`:SqlExport out.txt`) is used as is, without the prompt. The written file is opened in the current window, no split — the
+explicit path (`:SqlExport out.txt`) is used as is, without the prompt. If the
+file can't be written, the answer is shown in the result window, and a batch
+goes on to the next file. The written file is opened in the current window, no split — the
 export is wide and read on its own; `<C-o>` goes back (or it is reloaded and
 focused where it is already shown). In a snacks picker / explorer `<leader>do`
 (`<leader>dO` — one connection for the whole batch) exports Tab-selected `.sql`

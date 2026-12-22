@@ -1439,3 +1439,68 @@ describe(":SqlConn на базу в другом регистре", function()
     eq(false, vim.bo.modified)
   end)
 end)
+
+describe("ошибка записи выгрузки", function()
+  local function stub()
+    local sql = require("mssql.conn")
+    sql.ensure = function()
+      return true
+    end
+    sql.run = function(_, cb)
+      cb(0, "n\n1\n")
+    end
+    local shown = {}
+    require("mssql.win").show = function(o)
+      shown[#shown + 1] = o
+    end
+    return shown
+  end
+
+  ---Путь, который записать нельзя: вместо папки — файл.
+  local function blocked()
+    local file = vim.fs.normalize(vim.fn.tempname())
+    vim.fn.writefile({ "x" }, file)
+    return file .. "/d.txt"
+  end
+
+  local function errors(log)
+    return vim.tbl_filter(function(n)
+      return n.level == vim.log.levels.ERROR
+    end, log.notes)
+  end
+
+  it(":SqlExport — уведомление, ответ в окне", function()
+    local q, log = setup()
+    local shown = stub()
+    q.export({ range = 0, args = blocked(), bang = false })
+    t.truthy(errors(log)[1].msg:find("^d%.txt не записан: E%d+:"), errors(log)[1].msg)
+    eq("n\n1\n", shown[1] and shown[1].text)
+  end)
+  it("пачка идёт дальше, файл — в «не выгрузилось»", function()
+    local q, log = setup()
+    stub()
+    local out = vim.fs.normalize(vim.fn.tempname()) .. "/ok.txt"
+    local answers = { blocked(), out }
+    local input = vim.ui.input
+    vim.ui.input = function(_, cb)
+      cb(table.remove(answers, 1))
+    end
+    local ok, err = pcall(q.export_files, { FILE, F.ROOT .. "/Crocus/d_PRC.sql" })
+    vim.ui.input = input
+    assert(ok, err)
+    eq({ "n", "1" }, read(out))
+    eq("не выгрузилось 1 из 2: a_PRC.sql", log.notes[#log.notes].msg)
+  end)
+  it(":SqlSave — только уведомление", function()
+    local q, log = setup()
+    local path = blocked()
+    local input = vim.ui.input
+    vim.ui.input = function(_, cb)
+      cb(path)
+    end
+    local ok, err = pcall(q.save_answer)
+    vim.ui.input = input
+    assert(ok, err)
+    t.truthy(errors(log)[1].msg:find("d.txt не записан", 1, true), errors(log)[1].msg)
+  end)
+end)

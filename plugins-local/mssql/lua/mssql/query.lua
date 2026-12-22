@@ -889,11 +889,26 @@ local function export_lines(lines)
   return vim.list_extend({ "SET NOCOUNT ON;" }, lines)
 end
 
+---Создать папку и записать файл. Нет прав или путь занят файлом — это исключение,
+---которое оборвало бы выгрузку пачкой посередине.
+---@return string? err
+local function write_file(path, lines)
+  local ok, err = pcall(function()
+    vim.fn.mkdir(vim.fs.dirname(path), "p")
+    vim.fn.writefile(lines, path)
+  end)
+  if not ok then
+    -- путь к lua-файлу перед кодом ошибки пользователю ни к чему
+    return tostring(err):match("E%d+:[^\n]*") or tostring(err)
+  end
+end
+
 ---Выполнить части по очереди и записать ответы в path одним файлом: часть — секция со
 ---своим подключением или весь текст целиком. Одна часть — в файле только её ответ,
 ---несколько — каждый под строкой заголовка, как в окне :SqlRun. Ошибка sqlcmd в любой —
 ---дальше не идём и файл не трогаем, всё пришедшее — в окне: половина ответов в файле
 ---выглядела бы как полная выгрузка. Отмена обрывает цепочку: колбэк не зовётся.
+---Не записался сам файл — ответ тоже в окне, чтобы не пропал.
 ---done(true) — файл записан.
 ---@param parts { conn: table, db: string, lines: string[] }[]
 local function export_to(parts, path, file, done)
@@ -901,12 +916,27 @@ local function export_to(parts, path, file, done)
   local function output()
     return #parts == 1 and answers[1].text or join_answers(answers)
   end
+  local function show_answer(conn, database)
+    sqlwin.show({
+      kind = "query",
+      title = ("выгрузка @ %s/%s"):format(conn.name, database),
+      text = output(),
+      ctx = { file = file, conn = conn.name, db = database },
+      filetype = "",
+      bottom = true,
+      origin = origin,
+    })
+  end
   local function step(i)
     local part = parts[i]
     if not part then
       local last = parts[#parts]
-      vim.fn.mkdir(vim.fs.dirname(path), "p")
-      vim.fn.writefile(M.export_text(output()), path)
+      local err = write_file(path, M.export_text(output()))
+      if err then
+        notify(("%s не записан: %s"):format(vim.fn.fnamemodify(path, ":t"), err), vim.log.levels.ERROR)
+        show_answer(last.conn, last.db)
+        return done(false)
+      end
       notify(
         ("%s → %s"):format(#parts == 1 and (last.conn.name .. "/" .. last.db) or (#parts .. " секций"), path)
       )
@@ -932,15 +962,7 @@ local function export_to(parts, path, file, done)
           ),
           vim.log.levels.ERROR
         )
-        sqlwin.show({
-          kind = "query",
-          title = ("выгрузка @ %s/%s"):format(conn.name, database),
-          text = output(),
-          ctx = { file = file, conn = conn.name, db = database },
-          filetype = "",
-          bottom = true,
-          origin = origin,
-        })
+        show_answer(conn, database)
         return done(false)
       end
       step(i + 1)
@@ -1067,8 +1089,10 @@ function M.save_answer()
       return
     end
     local lines = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
-    vim.fn.mkdir(vim.fs.dirname(path), "p")
-    vim.fn.writefile(M.export_text(table.concat(lines, "\n")), path)
+    local err = write_file(path, M.export_text(table.concat(lines, "\n")))
+    if err then
+      return notify(("%s не записан: %s"):format(vim.fn.fnamemodify(path, ":t"), err), vim.log.levels.ERROR)
+    end
     notify(("ответ → %s"):format(path))
   end)
 end
